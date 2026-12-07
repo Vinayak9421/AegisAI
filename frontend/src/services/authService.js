@@ -14,6 +14,7 @@ export const authService = {
     const data = await apiClient.post('/auth/login', { email, password });
     if (data.access_token) {
       localStorage.setItem('aegis_token', data.access_token);
+      if (data.refresh_token) localStorage.setItem('aegis_refresh_token', data.refresh_token);
       localStorage.setItem('aegis_user', JSON.stringify(data.user));
     }
     return data;
@@ -27,6 +28,7 @@ export const authService = {
     const data = await apiClient.post('/auth/register', payload);
     if (data.access_token) {
       localStorage.setItem('aegis_token', data.access_token);
+      if (data.refresh_token) localStorage.setItem('aegis_refresh_token', data.refresh_token);
       localStorage.setItem('aegis_user', JSON.stringify(data.user));
     }
     return data;
@@ -40,10 +42,14 @@ export const authService = {
   },
 
   /**
-   * Log out user and clear stored tokens.
+   * Log out user, revoke PostgreSQL session + JWT, and clear stored tokens.
    */
   logout() {
+    if (localStorage.getItem('aegis_token')) {
+      apiClient.post('/auth/logout', { all_sessions: false }).catch(() => {});
+    }
     localStorage.removeItem('aegis_token');
+    localStorage.removeItem('aegis_refresh_token');
     localStorage.removeItem('aegis_user');
   },
 

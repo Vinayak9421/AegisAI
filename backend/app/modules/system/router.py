@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_request_id
+from app.core.cache import cache
 from app.core.config import settings
 from app.db.session import check_db_connection, engine
 from app.modules.system.schemas import HealthLiveResponse, HealthReadyResponse, SystemConfigResponse
@@ -29,6 +30,7 @@ def get_system_config(
             environment=settings.APP_ENV,
             version="0.1.0",
             database_type=db_type,
+            cache_backend=cache.backend_name,
         ),
         meta=ResponseMeta(request_id=request_id),
     )

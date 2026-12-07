@@ -13,6 +13,7 @@ from app.db.models.trace import TraceResult, TraceStage
 from app.db.models.certificate import Certificate
 from app.db.models.audit import AuditLog
 from app.db.models.idempotency import IdempotencyKey
+from app.modules.admin.models import SystemSetting
 
 __all__ = [
     "Base",
@@ -39,4 +40,5 @@ __all__ = [
     "Certificate",
     "AuditLog",
     "IdempotencyKey",
+    "SystemSetting",
 ]

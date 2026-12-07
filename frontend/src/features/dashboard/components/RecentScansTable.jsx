@@ -116,21 +116,26 @@ export default function RecentScansTable({ scans }) {
                     </td>
                     <td className="py-3.5 px-5 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {isCompleted ? (
+                        <button
+                          onClick={() => navigate(`/simulation?jobId=${scan.id}`)}
+                          className={`text-xs font-semibold px-2.5 py-1 rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
+                            isCompleted
+                              ? 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200'
+                              : 'bg-[#0e61a1] hover:bg-[#0b4e82] text-white shadow-xs'
+                          }`}
+                        >
+                          <span className="material-symbols-outlined text-xs">
+                            {isCompleted ? 'forum' : 'play_arrow'}
+                          </span>
+                          <span>{isCompleted ? 'Trace' : 'Telemetry'}</span>
+                        </button>
+                        {isCompleted && (
                           <button
                             onClick={() => navigate(`/report/${scan.id}`)}
-                            className="text-xs font-semibold px-3 py-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg transition-all shadow-2xs flex items-center gap-1"
+                            className="text-xs font-semibold px-3 py-1 bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 rounded-lg transition-all shadow-2xs flex items-center gap-1 cursor-pointer"
                           >
                             <span className="material-symbols-outlined text-xs text-[#0e61a1]">verified</span>
-                            <span>Certificate</span>
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => navigate(`/simulation?jobId=${scan.id}`)}
-                            className="text-xs font-semibold px-3 py-1 bg-[#0e61a1] hover:bg-[#0b4e82] text-white rounded-lg transition-all shadow-xs flex items-center gap-1"
-                          >
-                            <span className="material-symbols-outlined text-xs">play_arrow</span>
-                            <span>Telemetry</span>
+                            <span>{scan.trustGrade || 'Certificate'}</span>
                           </button>
                         )}
                       </div>

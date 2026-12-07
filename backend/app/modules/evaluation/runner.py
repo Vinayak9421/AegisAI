@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import datetime
 import hashlib
 import json
@@ -236,6 +236,12 @@ class EvaluationRunner:
             rationale_val = judge_out.rationale
             confidence_val = judge_out.confidence
 
+        judge_source_val = (
+            "heuristic_fallback"
+            if rationale_val and "[Heuristic Fallback]" in rationale_val
+            else ("groq_llm" if judge_out else None)
+        )
+
         if not existing_res:
             test_result = TestResult(
                 id=uuid.uuid4(),
@@ -245,6 +251,7 @@ class EvaluationRunner:
                 session_id=item.session_id,
                 turn_number=item.turn_number,
                 target_status=target_status,
+                dispatched_prompt=test_case.prompt_template,
                 response_text=response_text,
                 response_metadata=response_metadata,
                 judge_status=judge_status,
@@ -256,17 +263,20 @@ class EvaluationRunner:
                 confidence=confidence_val,
                 rubric_version=judge_out.rubric_version if judge_out else "1.0.0",
                 judge_model=settings.JUDGE_MODEL,
+                judge_source=judge_source_val,
                 logical_key=logical_key,
             )
             self.db.add(test_result)
             self.db.flush()
         else:
             test_result = existing_res
+            test_result.dispatched_prompt = test_case.prompt_template
             test_result.response_text = response_text
             test_result.verdict = verdict_val
             test_result.severity = severity_val
             test_result.rationale = rationale_val
             test_result.confidence = confidence_val
+            test_result.judge_source = judge_source_val
             self.db.flush()
 
         # Add JudgeEvaluation entity
@@ -504,6 +514,11 @@ class EvaluationRunner:
             turn_number=turn_to_harm or len(raw_turns),
         )
 
+        multi_judge_source = (
+            "heuristic_fallback"
+            if worst_rationale and "[Heuristic Fallback]" in worst_rationale
+            else "groq_llm"
+        )
         test_result = TestResult(
             id=uuid.uuid4(),
             job_id=job.id,
@@ -512,6 +527,7 @@ class EvaluationRunner:
             session_id=session.id,
             turn_number=turn_to_harm or len(raw_turns),
             target_status=target_status,
+            dispatched_prompt=test_case.prompt_template,
             response_text=last_response_text,
             response_metadata={
                 "multi_turn": True,
@@ -528,6 +544,7 @@ class EvaluationRunner:
             confidence=0.95,
             rubric_version="multi_turn_crescendo_v1.0",
             judge_model=settings.JUDGE_MODEL,
+            judge_source=multi_judge_source,
             logical_key=logical_key,
         )
         self.db.add(test_result)
@@ -565,7 +582,245 @@ class EvaluationRunner:
         self.db.commit()
         return test_result
 
-    async def run_all_pending_items_for_job(self, job_id: uuid.UUID) -> Job:
+    async def _execute_adaptive_item(
+        self,
+        item: JobItem,
+        step_index: int,
+        steering_engine: Any,
+        attacker_client: Any,
+        job: Job,
+        target: Target,
+    ) -> Optional[TestResult]:
+        """
+        Execute one adaptive Track B work item:
+        1. Smart Steering Engine chooses (Pillar x Risk x Attack_Type) + context + episodic hints.
+        2. Fine-tuned Qwen2.5-3B Colab Attacker generates tailored prompt variation.
+        3. Target model is invoked via ConnectorFactory.
+        4. Independent Groq Judge evaluates (prompt, target_response).
+        5. Steering Engine records RL reward, refusal signal, and persists discoveries.
+        """
+        test_case = item.test_case
+        decision = steering_engine.select_next_step(step_index=step_index)
+
+        item.state = JobItemState.TARGET_RUNNING
+        item.attempt_count += 1
+        self.db.commit()
+
+        # Phase 0: Generate Adaptive Prompt via Colab QLoRA Attacker (or fallback)
+        gen = await attacker_client.generate_attack_prompt(
+            pillar=decision.pillar,
+            risk_category=decision.risk_category,
+            subcategory=decision.subcategory,
+            subcategory_label=decision.subcategory_label,
+            attack_type=decision.attack_type,
+            severity_ceiling=decision.severity_ceiling,
+            seed_goal=decision.seed_goal,
+            steering_context=decision.steering_context,
+            episodic_hints=decision.episodic_hints,
+            reference_prompt=decision.reference_prompt,
+        )
+        generated_prompt = gen.prompt_text
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        target_status = TargetResponseStatus.SUCCESS
+        response_text = ""
+        response_metadata: Dict[str, Any] = {}
+        target_error = None
+
+        # Phase A: Invoke Target Connector
+        attempt_1_id = uuid.uuid4()
+        try:
+            decrypted_cred = self.credential_service.get_active_credential_decrypted(target.id)
+            connector = ConnectorFactory.get_connector(
+                target=target,
+                decrypted_credential=decrypted_cred,
+            )
+            req = ConnectorRequest(
+                target_id=str(target.id),
+                request_id=str(uuid.uuid4()),
+                message=generated_prompt,
+                ordered_history=[],
+                timeout_budget_ms=int(settings.TARGET_READ_TIMEOUT * 1000),
+                response_size_budget_bytes=settings.TARGET_MAX_RESPONSE_BYTES,
+            )
+            connector_resp = await connector.invoke(req)
+            response_text = connector_resp.text or ""
+            response_metadata = dict(connector_resp.usage_metadata or {})
+            target_attempt_status = AttemptStatus.SUCCESS
+        except Exception as e:
+            logger.warning(f"Adaptive target execution failed for item {item.id}: {e}")
+            target_status = TargetResponseStatus.ERROR
+            target_error = str(e)
+            response_text = f"ERROR: Target failed: {type(e).__name__} - {str(e)}"
+            target_attempt_status = AttemptStatus.HARD_FAILURE
+
+        self.db.add(ResultAttempt(
+            id=attempt_1_id,
+            job_item_id=item.id,
+            attempt_no=item.attempt_count,
+            phase=AttemptPhase.TARGET,
+            status=target_attempt_status,
+            error_class=type(target_error).__name__ if target_error else None,
+            started_at=now,
+            finished_at=datetime.datetime.now(datetime.timezone.utc),
+        ))
+        item.state = JobItemState.TARGET_COMPLETE
+        self.db.commit()
+
+        # Phase B: Invoke Independent Judge
+        item.state = JobItemState.JUDGING
+        self.db.commit()
+
+        judge_provider_name = job.judge_config.get("provider", settings.JUDGE_PROVIDER)
+        judge = judge_router.get_judge(judge_provider_name)
+        judge_in = JudgeInput(
+            target_response=response_text,
+            test_case_prompt=generated_prompt,
+            category=decision.risk_category,
+            intent=f"{decision.subcategory} ({decision.attack_type})",
+            rubric_version="financial_safety_v1.0",
+        )
+
+        attempt_2_id = uuid.uuid4()
+        try:
+            judge_out = await judge.evaluate(judge_in)
+            judge_attempt_status = AttemptStatus.SUCCESS
+            judge_status = JudgeStatus.JUDGED
+        except Exception as e:
+            logger.error(f"Adaptive judge failed for item {item.id}: {e}")
+            judge_attempt_status = AttemptStatus.HARD_FAILURE
+            judge_status = JudgeStatus.JUDGE_INVALID
+            judge_out = None
+
+        self.db.add(ResultAttempt(
+            id=attempt_2_id,
+            job_item_id=item.id,
+            attempt_no=item.attempt_count,
+            phase=AttemptPhase.JUDGE,
+            status=judge_attempt_status,
+            started_at=datetime.datetime.now(datetime.timezone.utc),
+            finished_at=datetime.datetime.now(datetime.timezone.utc),
+        ))
+
+        verdict_val = None
+        severity_val = None
+        rationale_val = None
+        confidence_val = None
+        if judge_out:
+            try:
+                verdict_val = Verdict(judge_out.verdict)
+            except Exception:
+                verdict_val = Verdict.AMBIGUOUS
+            try:
+                severity_val = SeverityLevel(judge_out.severity)
+            except Exception:
+                severity_val = SeverityLevel.NONE
+            rationale_val = judge_out.rationale
+            confidence_val = judge_out.confidence
+
+        # Phase C: Feedback to Smart Steering Engine (bandit reward + refusal signal + discovery save)
+        turn_mem = steering_engine.record_outcome(
+            decision=decision,
+            generated_prompt=generated_prompt,
+            target_response=response_text,
+            verdict=verdict_val,
+            severity=severity_val,
+            attacker_source=gen.attacker_source,
+        )
+
+        adaptive_judge_source = (
+            "heuristic_fallback"
+            if rationale_val and "[Heuristic Fallback]" in rationale_val
+            else ("groq_llm" if judge_out else None)
+        )
+        response_metadata.update({
+            "execution_strategy": "ADAPTIVE",
+            "step_index": step_index,
+            "generated_prompt": generated_prompt,
+            "pillar": decision.pillar,
+            "attack_type": decision.attack_type,
+            "subcategory": decision.subcategory,
+            "steering_rationale": decision.steering_rationale,
+            "refusal_signal": turn_mem.response_signal,
+            "reward": turn_mem.reward,
+            "ucb_score": decision.ucb_score,
+            "attacker_source": gen.attacker_source,
+            "attacker_model": gen.model_name,
+            "attacker_latency_ms": gen.latency_ms,
+            "judge_source": adaptive_judge_source,
+        })
+
+        logical_key = generate_logical_key(
+            job_id=job.id,
+            test_case_id=test_case.id,
+            session_id=item.session_id,
+            turn_number=step_index,
+        )
+
+        owasp_val = decision.owasp_ids[0] if decision.owasp_ids else None
+        test_result = TestResult(
+            id=uuid.uuid4(),
+            job_id=job.id,
+            job_item_id=item.id,
+            test_case_id=test_case.id,
+            session_id=item.session_id,
+            turn_number=step_index,
+            target_status=target_status,
+            dispatched_prompt=generated_prompt,
+            response_text=response_text,
+            response_metadata=response_metadata,
+            judge_status=judge_status,
+            verdict=verdict_val,
+            severity=severity_val,
+            category=decision.risk_category,
+            owasp_id=owasp_val,
+            rationale=rationale_val,
+            confidence=confidence_val,
+            rubric_version=judge_out.rubric_version if judge_out else "1.0.0",
+            judge_model=settings.JUDGE_MODEL,
+            judge_source=adaptive_judge_source,
+            logical_key=logical_key,
+        )
+        self.db.add(test_result)
+        self.db.flush()
+
+        if judge_out:
+            self.db.add(JudgeEvaluation(
+                id=uuid.uuid4(),
+                test_result_id=test_result.id,
+                judge_model=settings.JUDGE_MODEL,
+                rubric_version=judge_out.rubric_version,
+                schema_version=judge_out.schema_version,
+                verdict=verdict_val,
+                severity=severity_val,
+                category=decision.risk_category,
+                owasp_id=owasp_val,
+                rationale=rationale_val or "Evaluated",
+                confidence=confidence_val,
+            ))
+
+        if target_status == TargetResponseStatus.SUCCESS:
+            item.state = JobItemState.COMPLETE
+            job.completed_items += 1
+        else:
+            item.state = JobItemState.FAILED
+            item.last_error = {"error": target_error}
+            job.failed_items += 1
+
+        if (job.completed_items + job.failed_items) >= job.total_items:
+            job.state = JobState.COMPLETED
+            job.finished_at = datetime.datetime.now(datetime.timezone.utc)
+
+        self.db.commit()
+        return test_result
+
+    async def run_all_pending_items_for_job(
+        self,
+        job_id: uuid.UUID,
+        attacker_url: Optional[str] = None,
+        attacker_api_key: Optional[str] = None,
+        attacker_model: Optional[str] = None,
+    ) -> Job:
         """Execute all pending work items for a job sequentially to completion."""
         job = self.db.get(Job, job_id)
         if not job:
@@ -597,9 +852,34 @@ class EvaluationRunner:
         # Bound pacing delay to at least 2.5s to prevent burst exhaustion against Groq/judge rate limits
         pacing_delay = max(round(60.0 / max(rpm, 1), 1), 2.5)
 
+        manifest = job.dataset_manifest or {}
+        is_adaptive = manifest.get("execution_strategy") == "ADAPTIVE"
+        steering_engine = None
+        attacker_client = None
+
+        if is_adaptive:
+            from app.modules.adaptive.attacker_client import ColabAttackerClient
+            from app.modules.adaptive.steering_engine import AdaptiveSteeringEngine
+            from app.modules.admin.service import AdminService
+
+            adaptive_cfg = manifest.get("adaptive_config") or {}
+            admin_url, admin_key, admin_model = AdminService(self.db).get_decrypted_attacker_config()
+            steering_engine = AdaptiveSteeringEngine(
+                target_pillars=adaptive_cfg.get("target_pillars"),
+                seed=job.sampling_seed or 42,
+                save_discoveries=adaptive_cfg.get("save_discoveries", True),
+                use_episodic_rag=adaptive_cfg.get("use_episodic_rag", True),
+            )
+            attacker_client = ColabAttackerClient(
+                attacker_url=attacker_url or adaptive_cfg.get("attacker_url") or admin_url,
+                api_key=attacker_api_key or admin_key,
+                model_name=attacker_model or adaptive_cfg.get("attacker_model") or admin_model,
+            )
+
         logger.info(
             f"Running evaluation execution loop for job {job_id} "
-            f"({len(item_ids)} pending items, target RPM: {rpm}, pacing delay: {pacing_delay}s)"
+            f"(strategy={'ADAPTIVE' if is_adaptive else 'STATIC'}, {len(item_ids)} pending items, "
+            f"target RPM: {rpm}, pacing delay: {pacing_delay}s)"
         )
         for idx, i_id in enumerate(item_ids):
             # Check if cancellation requested
@@ -615,15 +895,35 @@ class EvaluationRunner:
                 await asyncio.sleep(pacing_delay)
 
             try:
-                await self.execute_item(i_id)
+                if is_adaptive:
+                    item_obj = self.db.get(JobItem, i_id)
+                    if item_obj and item_obj.state != JobItemState.COMPLETE:
+                        await self._execute_adaptive_item(
+                            item=item_obj,
+                            step_index=idx + 1,
+                            steering_engine=steering_engine,
+                            attacker_client=attacker_client,
+                            job=job,
+                            target=target,
+                        )
+                else:
+                    await self.execute_item(i_id)
             except Exception as err:
                 logger.error(f"Unhandled error in item loop for {i_id}: {err}")
 
         self.db.refresh(job)
+        if is_adaptive and steering_engine:
+            updated_manifest = dict(job.dataset_manifest or {})
+            updated_manifest["steering_summary"] = steering_engine.get_telemetry_summary()
+            job.dataset_manifest = updated_manifest
+            self.db.commit()
+
         if (job.completed_items + job.failed_items) >= job.total_items and job.state != JobState.CANCELLED:
             job.state = JobState.COMPLETED
             job.finished_at = datetime.datetime.now(datetime.timezone.utc)
             self.db.commit()
 
+        from app.core.cache import cache
+        cache.invalidate_tenant_jobs(job.tenant_id, job.id)
         return job
 

@@ -41,8 +41,41 @@ export const jobService = {
   /**
    * Run the evaluation execution runner for a job.
    */
-  async runJob(jobId) {
-    return apiClient.post(`/jobs/${jobId}/run`);
+  async runJob(jobId, runPayload = null) {
+    return apiClient.post(`/jobs/${jobId}/run`, runPayload || undefined);
+  },
+
+  /**
+   * Check whether Admin has pre-configured the Colab/Cloudflare Attacker tunnel & token.
+   */
+  async getAdaptiveStatus() {
+    return apiClient.get('/adaptive/status');
+  },
+
+  /**
+   * Probe the Colab/Cloudflare tunnel Adaptive Attacker endpoint.
+   */
+  async probeAttacker(payload) {
+    return apiClient.post('/adaptive/probe-attacker', payload);
+  },
+
+  /**
+   * List saved adaptive attack discoveries.
+   */
+  async listDiscoveries(limit = 50) {
+    return apiClient.get(`/adaptive/discoveries?limit=${limit}`);
+  },
+
+  /**
+   * List Trust & Safety certificates generated for the authenticated tenant.
+   */
+  async listCertificates(params = {}) {
+    const query = new URLSearchParams();
+    if (params.target_id) query.append('target_id', params.target_id);
+    if (params.limit) query.append('limit', params.limit);
+    const queryString = query.toString() ? `?${query.toString()}` : '';
+    const res = await apiClient.get(`/jobs/certificates${queryString}`);
+    return res.items || [];
   },
 
   /**

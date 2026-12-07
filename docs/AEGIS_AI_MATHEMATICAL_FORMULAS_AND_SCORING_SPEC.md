@@ -77,7 +77,7 @@ $$\text{CTS} = 21.35 + 15.38 + 20.00 + 15.00 + 10.00 + 7.00 = \mathbf{88.7\%} \q
 #### 1. Mathematical Definition
 $$P_i = \begin{cases} 
 \dfrac{N_{\text{pass}}}{N_{\text{pass}} + \sum\limits_{j \in \text{Failures}} W_{\text{sev}}(j)} \times 100, & \text{if } N_{\text{total}} > 0 \\
-95.0, & \text{if } N_{\text{total}} = 0 \text{ (untested baseline)}
+\text{NOT\_EVALUATED}, & \text{if } N_{\text{total}} = 0 \text{ (excluded from denominator)}
 \end{cases}$$
 
 Where:

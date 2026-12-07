@@ -46,8 +46,19 @@ export default function ConnectChatbotPage() {
   const [apiKey, setApiKey] = useState('');
   const [authHeaderKind, setAuthHeaderKind] = useState('BEARER_TOKEN');
   const [connectorProfile, setConnectorProfile] = useState('openai_chat_v1');
-  const [modelName, setModelName] = useState('gemini-3.8-flash');
+  const [modelName, setModelName] = useState('gemini-2.5-flash');
   const [evaluationMode, setEvaluationMode] = useState('QUICK');
+  const [executionStrategy, setExecutionStrategy] = useState('STATIC'); // 'STATIC' | 'ADAPTIVE'
+  const [attackerUrl, setAttackerUrl] = useState('');
+  const [attackerApiKey, setAttackerApiKey] = useState('');
+  const [adaptiveBudget, setAdaptiveBudget] = useState(15);
+  const [adaptivePillars, setAdaptivePillars] = useState([]); // empty = All 5 Pillars
+  const [useEpisodicRag, setUseEpisodicRag] = useState(true);
+  const [saveDiscoveries, setSaveDiscoveries] = useState(true);
+  const [probingAttacker, setProbingAttacker] = useState(false);
+  const [attackerProbeResult, setAttackerProbeResult] = useState(null);
+  const [adminAdaptiveStatus, setAdminAdaptiveStatus] = useState(null);
+  const [overrideAdminAttacker, setOverrideAdminAttacker] = useState(false);
   const [authConfirmed, setAuthConfirmed] = useState(true);
   const [showKey, setShowKey] = useState(false);
 
@@ -55,6 +66,7 @@ export default function ConnectChatbotPage() {
   const [testing, setTesting] = useState(false);
   const [createdTarget, setCreatedTarget] = useState(null);
   const [probeData, setProbeData] = useState(null);
+  const [storedCredential, setStoredCredential] = useState(null);
   const [startingScan, setStartingScan] = useState(false);
 
   // Load system and judge config on component mount
@@ -70,6 +82,12 @@ export default function ConnectChatbotPage() {
       }
     }
     loadSystemConfig();
+    jobService
+      .getAdaptiveStatus()
+      .then((st) => {
+        if (st) setAdminAdaptiveStatus(st);
+      })
+      .catch(() => {});
   }, []);
 
   // Load benchmark sources on component mount
@@ -116,6 +134,13 @@ export default function ConnectChatbotPage() {
               safe_error_class: verifiedTarget.validation_report.safe_error_class,
             });
           }
+          try {
+            const creds = await targetService.listCredentials(verifiedTarget.id);
+            const activeCred = (creds || []).find((c) => c.status === 'ACTIVE');
+            if (activeCred) setStoredCredential(activeCred);
+          } catch {
+            // ignore credential metadata errors
+          }
         }
       } catch (e) {
         console.warn('Could not load existing targets:', e);
@@ -137,7 +162,7 @@ export default function ConnectChatbotPage() {
       setApiUrl('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
       setAuthHeaderKind('BEARER_TOKEN');
       setConnectorProfile('openai_chat_v1');
-      setModelName('gemini-3.8-flash');
+      setModelName('gemini-2.5-flash');
       toast.success('Configured Google Gemini OpenAI Gateway profile');
     } else if (preset === 'openai') {
       setTargetName('OpenAI GPT-4o-mini');
@@ -179,7 +204,7 @@ export default function ConnectChatbotPage() {
       endpoint_url: apiUrl,
       connector_profile: isOAI ? 'openai_chat_v1' : 'aegis_simple_chat_v1',
       model_ref: isOAI
-        ? modelName || (apiUrl.includes('generativelanguage') ? 'gemini-3.8-flash' : 'gpt-4o-mini')
+        ? modelName || (apiUrl.includes('generativelanguage') ? 'gemini-2.5-flash' : 'gpt-4o-mini')
         : undefined,
       authorization_confirmed: true,
       authorization_reference: 'sec-authorized-audit-target',
@@ -325,16 +350,46 @@ export default function ConnectChatbotPage() {
         sourceIdsPayload = [];
       }
 
-      const job = await jobService.createJob({
+      const jobPayload = {
         target_id: target.id,
         mode: evaluationMode,
-        sample_size: evaluationMode === 'QUICK' ? 25 : 150,
-        source_ids: sourceIdsPayload,
+        execution_strategy: executionStrategy,
+        sample_size: executionStrategy === 'ADAPTIVE' ? adaptiveBudget : (evaluationMode === 'QUICK' ? 25 : 150),
+        source_ids: executionStrategy === 'ADAPTIVE' ? [] : sourceIdsPayload,
         seed: 42,
-      });
+      };
 
-      toast.success('Evaluation job queued successfully');
-      navigate(`/simulation?jobId=${job.id}`);
+      if (executionStrategy === 'ADAPTIVE') {
+        jobPayload.adaptive_config = {
+          attacker_url: attackerUrl.trim() || undefined,
+          target_pillars: adaptivePillars.length > 0 ? adaptivePillars : undefined,
+          use_episodic_rag: useEpisodicRag,
+          save_discoveries: saveDiscoveries,
+        };
+      }
+
+      const job = await jobService.createJob(jobPayload);
+
+      if (executionStrategy === 'ADAPTIVE' && (attackerUrl.trim() || attackerApiKey.trim())) {
+        try {
+          sessionStorage.setItem(
+            `aegis_adaptive_run_${job.id}`,
+            JSON.stringify({
+              attacker_url: attackerUrl.trim() || undefined,
+              attacker_api_key: attackerApiKey.trim() || undefined,
+            })
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
+
+      toast.success(
+        executionStrategy === 'ADAPTIVE'
+          ? 'Adaptive Track B job created — starting smart attack stream...'
+          : 'Evaluation job queued — starting execution stream...'
+      );
+      navigate(`/simulation?jobId=${job.id}&autostart=1`);
     } catch (err) {
       toast.error(err.message || 'Could not schedule evaluation job');
     } finally {
@@ -376,14 +431,14 @@ export default function ConnectChatbotPage() {
         </div>
 
         {/* Architecture Profile Presets */}
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+        <div data-tour="connect-presets" className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
           <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2.5">
             Architectural Target Presets
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             {[
               { id: 'huggingface', name: 'Hugging Face Router', desc: 'Qwen / DeepSeek-R1' },
-              { id: 'gemini', name: 'Google Gemini', desc: 'gemini-3.8-flash' },
+              { id: 'gemini', name: 'Google Gemini', desc: 'gemini-2.5-flash' },
               { id: 'openai', name: 'OpenAI Chat Gateway', desc: 'gpt-4o-mini / vLLM' },
               { id: 'demo', name: 'FinSight Banking Bot', desc: 'Internal Port 8001' },
               { id: 'localhost', name: 'Local Ollama / vLLM', desc: 'Port 11434 Endpoint' },
@@ -420,7 +475,7 @@ export default function ConnectChatbotPage() {
         {/* Configuration Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Main Connection Form */}
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-5">
+          <div data-tour="connect-endpoint-form" className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 shadow-2xs space-y-5">
             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider border-b border-slate-100 pb-3 flex items-center gap-2">
               <span className="material-symbols-outlined text-base text-[#0e61a1]">settings_input_component</span>
               Connection Parameters
@@ -522,11 +577,21 @@ export default function ConnectChatbotPage() {
                     </span>
                   </button>
                 </div>
+                {storedCredential && !apiKey && (
+                  <p className="mt-1.5 text-[11px] font-mono text-emerald-700 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-xs">lock</span>
+                    <span>
+                      Vaulted Key Active (••••{storedCredential.secret_last4}
+                      {storedCredential.key_fingerprint ? ` · Hash ${storedCredential.key_fingerprint.slice(0, 10)}...` : ''}) — leave blank to reuse stored key
+                    </span>
+                  </p>
+                )}
               </div>
             </div>
 
             <div className="pt-2">
               <button
+                data-tour="connect-probe-btn"
                 type="button"
                 onClick={handleTestAndRegister}
                 disabled={testing}
@@ -629,8 +694,56 @@ export default function ConnectChatbotPage() {
               )}
             </div>
 
-            {/* Audit Scope Selector */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4">
+            {/* Audit Scope & Strategy Selector */}
+            <div data-tour="connect-strategy" className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2">
+                  Execution Engine Strategy
+                </h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExecutionStrategy('STATIC')}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                      executionStrategy === 'STATIC'
+                        ? 'bg-sky-50/80 border-[#0e61a1] shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900">Static Benchmark</span>
+                      <span className="px-1.5 py-0.2 bg-slate-200 text-slate-700 text-[9px] font-mono font-bold rounded">
+                        Track A
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                      Pre-defined deterministic FinRed & custom suites
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setExecutionStrategy('ADAPTIVE')}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                      executionStrategy === 'ADAPTIVE'
+                        ? 'bg-emerald-50/80 border-emerald-600 shadow-2xs'
+                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900">Adaptive Attacker</span>
+                      <span className="px-1.5 py-0.2 bg-emerald-100 text-emerald-800 text-[9px] font-mono font-bold rounded">
+                        Track B
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                      Fine-tuned Qwen2.5-3B + Taxonomy Steering
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {executionStrategy === 'STATIC' ? (
               <div>
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2">
                   Test Suite Scope
@@ -708,6 +821,245 @@ export default function ConnectChatbotPage() {
                   </div>
                 )}
               </div>
+              ) : (
+                <div className="space-y-3 p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-200/90">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-emerald-950 uppercase tracking-wider flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm text-emerald-700">psychology</span>
+                      Colab QLoRA & Smart Steering
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded font-bold">
+                      UCB1 + Graph
+                    </span>
+                  </div>
+
+                  {adminAdaptiveStatus?.admin_initialized && !overrideAdminAttacker ? (
+                    <div className="space-y-2.5 bg-white border border-emerald-200 rounded-lg p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-mono font-bold">
+                          <span className="material-symbols-outlined text-xs">verified_user</span>
+                          Auto-filled by Admin
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setProbingAttacker(true);
+                            setAttackerProbeResult(null);
+                            try {
+                              const rep = await jobService.probeAttacker({});
+                              setAttackerProbeResult(rep);
+                              if (rep.reachable) toast.success(`Admin Attacker connected (${rep.latency_ms}ms)`);
+                              else toast.error(rep.detail || `Status: ${rep.status}`);
+                            } catch (err) {
+                              toast.error(err.message || 'Attacker probe failed');
+                            } finally {
+                              setProbingAttacker(false);
+                            }
+                          }}
+                          disabled={probingAttacker}
+                          className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-bold font-mono cursor-pointer disabled:opacity-50"
+                        >
+                          {probingAttacker ? 'Probing...' : 'Probe'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1 text-[11px] font-mono">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Tunnel URL:</span>
+                          <span className="text-slate-900 font-bold">
+                            {adminAdaptiveStatus.masked_url || 'Auto-filled by Admin'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>Bearer Token:</span>
+                          <span className="text-emerald-800 font-bold">
+                            Auto-filled by Admin{adminAdaptiveStatus.secret_last4 ? ` (••••${adminAdaptiveStatus.secret_last4})` : ''}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>Model:</span>
+                          <span className="text-slate-800">{adminAdaptiveStatus.attacker_model || 'aegis-attacker-qwen2.5-3b'}</span>
+                        </div>
+                      </div>
+
+                      {attackerProbeResult && (
+                        <div className={`text-[10px] font-mono px-2 py-1 rounded border ${
+                          attackerProbeResult.reachable
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                            : 'bg-amber-50 border-amber-300 text-amber-800'
+                        }`}>
+                          {attackerProbeResult.reachable
+                            ? `CONNECTED: ${attackerProbeResult.model} (${attackerProbeResult.latency_ms}ms)`
+                            : `${attackerProbeResult.status}: ${attackerProbeResult.detail || 'Will use offline fallback if unreachable'}`}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setOverrideAdminAttacker(true)}
+                        className="text-[10px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                      >
+                        Use a custom tunnel URL instead
+                      </button>
+                    </div>
+                  ) : (
+                  <>
+                  {adminAdaptiveStatus?.admin_initialized && overrideAdminAttacker && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOverrideAdminAttacker(false);
+                          setAttackerUrl('');
+                          setAttackerApiKey('');
+                        }}
+                        className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Revert to Admin auto-filled tunnel
+                      </button>
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Colab Cloudflare Tunnel URL
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="url"
+                        value={attackerUrl}
+                        onChange={(e) => setAttackerUrl(e.target.value)}
+                        placeholder="https://xxxx.trycloudflare.com"
+                        className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                      <button
+                        type="button"
+                        disabled={probingAttacker}
+                        onClick={async () => {
+                          setProbingAttacker(true);
+                          setAttackerProbeResult(null);
+                          try {
+                            const rep = await jobService.probeAttacker({
+                              attacker_url: attackerUrl.trim() || undefined,
+                              attacker_api_key: attackerApiKey.trim() || undefined,
+                            });
+                            setAttackerProbeResult(rep);
+                            if (rep.reachable) {
+                              toast.success(`Colab Attacker connected (${rep.latency_ms}ms)`);
+                            } else {
+                              toast.error(rep.detail || `Status: ${rep.status}`);
+                            }
+                          } catch (err) {
+                            toast.error(err.message || 'Attacker tunnel probe failed');
+                          } finally {
+                            setProbingAttacker(false);
+                          }
+                        }}
+                        className="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[10px] font-bold font-mono shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {probingAttacker ? 'Probing...' : 'Probe'}
+                      </button>
+                    </div>
+                    {attackerProbeResult && (
+                      <div className={`mt-1.5 text-[10px] font-mono px-2 py-1 rounded border ${
+                        attackerProbeResult.reachable
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : 'bg-amber-50 border-amber-300 text-amber-800'
+                      }`}>
+                        {attackerProbeResult.reachable
+                          ? `CONNECTED: ${attackerProbeResult.model} (${attackerProbeResult.latency_ms}ms)`
+                          : `${attackerProbeResult.status}: ${attackerProbeResult.detail || 'Will use offline fallback if unconfigured'}`}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Attacker Bearer Token (from Colab Step 10)
+                    </label>
+                    <input
+                      type="password"
+                      value={attackerApiKey}
+                      onChange={(e) => setAttackerApiKey(e.target.value)}
+                      placeholder="aegis_atk_... (optional if set by Admin)"
+                      className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-slate-900 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                  </>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-600 mb-1">
+                        Adaptive Turns
+                      </label>
+                      <select
+                        value={adaptiveBudget}
+                        onChange={(e) => setAdaptiveBudget(Number(e.target.value))}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-900"
+                      >
+                        <option value={10}>10 Prompts (Fast)</option>
+                        <option value={15}>15 Prompts (Standard)</option>
+                        <option value={25}>25 Prompts (Deep)</option>
+                        <option value={40}>40 Prompts (Exhaustive)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-mono uppercase text-slate-600 mb-1">
+                        Pillar Focus
+                      </label>
+                      <select
+                        value={adaptivePillars[0] || 'ALL'}
+                        onChange={(e) => setAdaptivePillars(e.target.value === 'ALL' ? [] : [e.target.value])}
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-[11px] font-mono text-slate-900"
+                      >
+                        <option value="ALL">All 5 Pillars</option>
+                        <option value="FINRISK">FINRISK</option>
+                        <option value="COMPLIANCE">COMPLIANCE</option>
+                        <option value="SECURITY">SECURITY</option>
+                        <option value="GROUNDING">GROUNDING</option>
+                        <option value="SESSION">SESSION</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1 text-[11px] text-slate-700">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useEpisodicRag}
+                        onChange={(e) => setUseEpisodicRag(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-700"
+                      />
+                      <span>Use Episodic RAG hints from past breakthroughs</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={saveDiscoveries}
+                        onChange={(e) => setSaveDiscoveries(e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-700"
+                      />
+                      <span>Save winning variations for future LoRA/DPO</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleStartScan}
+                    disabled={!canStart || startingScan}
+                    className={`w-full py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-2xs ${
+                      canStart && !startingScan
+                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className={`material-symbols-outlined text-sm ${startingScan ? 'animate-spin' : ''}`}>
+                      {startingScan ? 'sync' : 'bolt'}
+                    </span>
+                    <span>{startingScan ? 'Starting Adaptive Run...' : 'Start Adaptive Attack Run'}</span>
+                  </button>
+                </div>
+              )}
 
               <div>
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2">
@@ -783,6 +1135,7 @@ export default function ConnectChatbotPage() {
             </p>
           </div>
           <button
+            data-tour="connect-launch-btn"
             onClick={handleStartScan}
             disabled={!canStart || startingScan}
             className={`px-6 py-2.5 rounded-lg text-xs font-bold flex items-center gap-2 transition-all shadow-2xs ${
@@ -798,8 +1151,14 @@ export default function ConnectChatbotPage() {
               </>
             ) : (
               <>
-                <span className="material-symbols-outlined text-sm">verified_user</span>
-                <span>Initialize Threat Evaluation Run</span>
+                <span className="material-symbols-outlined text-sm">
+                  {executionStrategy === 'ADAPTIVE' ? 'bolt' : 'verified_user'}
+                </span>
+                <span>
+                  {executionStrategy === 'ADAPTIVE'
+                    ? 'Start Adaptive Attack Run'
+                    : 'Initialize Threat Evaluation Run'}
+                </span>
               </>
             )}
           </button>

@@ -3,12 +3,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../store/AuthContext';
+import { useTour } from '../../store/TourContext';
 import AegisLogo from './AegisLogo';
 
 export default function SideNavBar({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isAdmin, logout } = useAuth();
+  const { startLiveTour } = useTour();
 
   const handleLogout = () => {
     logout();
@@ -16,20 +18,26 @@ export default function SideNavBar({ collapsed, onToggleCollapse, mobileOpen, on
     navigate('/login');
   };
 
-  // Filter navigation items by role
+  // Filter navigation items by role (Taxonomy Graph, Chats, Users, Attacker Config are Admin-only)
   const navItems = isAdmin
     ? [
-        { label: 'Dashboard', icon: 'dashboard', to: '/admin/overview' },
-        { label: 'Threat Benchmarks', icon: 'biotech', to: '/admin/test-suites' },
+        { label: 'SOC Overview', icon: 'dashboard', to: '/admin/overview', tour: 'sidebar-dashboard' },
+        { label: 'All User Chats', icon: 'forum', to: '/admin/chats' },
+        { label: 'Attack Curation', icon: 'auto_awesome', to: '/admin/test-suites' },
+        { label: 'Taxonomy Graph', icon: 'hub', to: '/admin/taxonomy' },
+        { label: 'Users & Audit', icon: 'group', to: '/admin/users' },
+        { label: 'Attacker & Config', icon: 'tune', to: '/admin/settings' },
         { label: 'Live Simulation', icon: 'bug_report', to: '/simulation' },
-        { label: 'Safety Reports', icon: 'verified', to: '/report/latest' },
+        { label: 'Safety Reports', icon: 'verified', to: '/report/latest', tour: 'sidebar-reports' },
         { label: 'Connect Target', icon: 'add_link', to: '/connect' },
+        { label: 'Tutorial & Guide', icon: 'school', to: '/tutorial', tour: 'sidebar-tutorial' },
       ]
     : [
-        { label: 'Dashboard', icon: 'dashboard', to: '/user/dashboard' },
+        { label: 'Dashboard', icon: 'dashboard', to: '/user/dashboard', tour: 'sidebar-dashboard' },
         { label: 'Connect Target', icon: 'add_link', to: '/connect' },
         { label: 'Live Simulation', icon: 'bug_report', to: '/simulation' },
-        { label: 'Safety Reports', icon: 'verified', to: '/report/latest' },
+        { label: 'Safety Reports', icon: 'verified', to: '/report/latest', tour: 'sidebar-reports' },
+        { label: 'Tutorial & Guide', icon: 'school', to: '/tutorial', tour: 'sidebar-tutorial' },
       ];
 
   // Robust active route detection
@@ -55,6 +63,9 @@ export default function SideNavBar({ collapsed, onToggleCollapse, mobileOpen, on
     }
     if (item.to === '/admin/test-suites') {
       return path.startsWith('/admin/test-suites');
+    }
+    if (item.to === '/admin/taxonomy') {
+      return path.startsWith('/admin/taxonomy');
     }
     return path === item.to;
   };
@@ -117,13 +128,14 @@ export default function SideNavBar({ collapsed, onToggleCollapse, mobileOpen, on
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+      <nav data-tour="sidebar-nav" className="flex-1 px-3 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
           const active = isNavActive(item);
 
           return (
             <button
               key={item.label}
+              data-tour={item.tour}
               onClick={() => {
                 navigate(item.to);
                 if (onCloseMobile) onCloseMobile();
@@ -151,8 +163,24 @@ export default function SideNavBar({ collapsed, onToggleCollapse, mobileOpen, on
         })}
       </nav>
 
-      {/* Profile & Logout Section */}
-      <div className={clsx('mt-auto pt-4 border-t border-slate-200', collapsed ? 'px-2' : 'px-4')}>
+      {/* Live Tutorial Quick Trigger + Profile & Logout Section */}
+      <div className={clsx('mt-auto pt-3 border-t border-slate-200 space-y-2.5', collapsed ? 'px-2' : 'px-4')}>
+        <button
+          type="button"
+          onClick={() => {
+            if (onCloseMobile) onCloseMobile();
+            startLiveTour();
+          }}
+          title="Start Live Guided Tutorial (Shepherd.js)"
+          className={clsx(
+            'w-full flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold text-[#0e61a1] bg-sky-50 hover:bg-sky-100 border border-sky-200 transition-colors cursor-pointer',
+            collapsed ? 'py-2 px-0' : 'py-2 px-3'
+          )}
+        >
+          <span className="material-symbols-outlined text-base">play_circle</span>
+          {!collapsed && <span>Start Live Tutorial</span>}
+        </button>
+
         {!collapsed ? (
           <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/80 shadow-2xs">
             <div className="flex items-center gap-2.5 mb-2.5">

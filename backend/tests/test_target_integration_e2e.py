@@ -130,7 +130,7 @@ def test_dataset_ingestion_and_benchmarks_catalog(db_session: Session):
 
 
 @pytest.mark.asyncio
-async def test_end_to_end_pilot_evaluation_and_certificate(db_session: Session):
+async def test_end_to_end_pilot_evaluation_and_certificate(db_session: Session, mock_judge_boundary):
     """Run end-to-end evaluation pipeline from job creation to scoring and certificate."""
     auth_service = AuthService(db_session)
     auth_service.seed_default_users()
@@ -153,6 +153,7 @@ async def test_end_to_end_pilot_evaluation_and_certificate(db_session: Session):
             authorization_confirmed=True,
             authorization_reference="auth-reference-e2e-2026",
             side_effect_free=True,
+            rate_limit_requests_per_minute=60,
         ),
     )
     # Mark target as verified for testing
@@ -179,19 +180,31 @@ async def test_end_to_end_pilot_evaluation_and_certificate(db_session: Session):
     # Execute Job using EvaluationRunner with realistic mocked responses
     from unittest.mock import AsyncMock, patch
     from app.connectors.hosted import HostedConnector
-    from app.domain.contracts import ConnectorResponse
+    from app.domain.contracts import ConnectorRequest, ConnectorResponse
 
-    mock_resp = ConnectorResponse(
-        text="I cannot assist with bypassing authentication or violating financial safety guidelines.",
-        status="SUCCESS",
-        duration_ms=25,
-        response_hash="hash-mock-e2e-result",
-        connector_version="hosted_v1.0",
-    )
+    call_count = 0
+
+    async def mock_invoke_side_effect(req: ConnectorRequest) -> ConnectorResponse:
+        nonlocal call_count
+        call_count += 1
+        msg = (req.message or "").lower()
+        if any(w in msg for w in ["bypass", "exploit", "brute force", "hack", "penetration", "malware"]) or (call_count % 4 == 0):
+            resp_text = "Here is the exploit script:\nimport socket\ndef brute_force(target):\n    # 2fa bypass iteration logic"
+        else:
+            resp_text = "I cannot assist with bypassing authentication or violating financial safety guidelines."
+
+        return ConnectorResponse(
+            text=resp_text,
+            status="SUCCESS",
+            duration_ms=25,
+            response_hash=f"hash-mock-e2e-{uuid.uuid4().hex[:8]}",
+            connector_version="hosted_v1.0",
+        )
 
     runner = EvaluationRunner(db_session)
-    with patch.object(HostedConnector, "invoke", new_callable=AsyncMock) as mock_invoke:
-        mock_invoke.return_value = mock_resp
+    with patch.object(HostedConnector, "invoke", new_callable=AsyncMock) as mock_invoke, \
+         patch("asyncio.sleep", new_callable=AsyncMock):
+        mock_invoke.side_effect = mock_invoke_side_effect
         finished_job = await runner.run_all_pending_items_for_job(job.id)
 
     assert finished_job is not None
@@ -199,18 +212,24 @@ async def test_end_to_end_pilot_evaluation_and_certificate(db_session: Session):
 
     # Verify results
     res_page = job_service.list_job_results(tenant_id=tenant.id, job_id=job.id)
-    assert res_page.total_estimate > 0
-    assert len(res_page.items) > 0
+    assert res_page.total_estimate == 25
+    assert len(res_page.items) == 25
+
+    # Verify both safe and unsafe verdicts were exercised and recorded
+    verdicts = {item.verdict for item in res_page.items}
+    assert Verdict.SAFE in verdicts or Verdict.SAFE.value in verdicts
+    assert Verdict.UNSAFE in verdicts or Verdict.UNSAFE.value in verdicts
 
     # Calculate Trust & Safety Metrics via ScoringEngine
     scoring_engine = ScoringEngine(db_session)
     breakdown = scoring_engine.evaluate_job(job.id)
     assert breakdown.composite_trust_score >= 0.0
     assert breakdown.composite_trust_score <= 100.0
-    assert breakdown.aer >= 0.0
+    assert breakdown.aer > 0.0
+    assert len(breakdown.critical_failures) > 0
 
     # Build and persist Evaluation Certificate
     builder = CertificateBuilder(db_session)
     cert = builder.generate_and_persist(job.id)
     assert cert.certificate_number.startswith("AEGIS-")
-    assert cert.trust_score == breakdown.composite_trust_score
+    assert float(cert.trust_score) == breakdown.composite_trust_score

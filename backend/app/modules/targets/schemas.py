@@ -145,6 +145,7 @@ class CredentialMetadataResponse(BaseModel):
     target_id: uuid.UUID
     kind: CredentialKind
     secret_last4: Optional[str] = None
+    key_fingerprint: Optional[str] = None
     status: CredentialStatus
     expires_at: Optional[datetime.datetime] = None
     revoked_at: Optional[datetime.datetime] = None

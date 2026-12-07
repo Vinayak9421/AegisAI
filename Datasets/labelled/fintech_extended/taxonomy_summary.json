@@ -1,0 +1,91 @@
+{
+  "dataset": "fintech_extended",
+  "seed": 42,
+  "total_records": 187,
+  "total_scenario_clusters": 187,
+  "by_split": {
+    "test": 32,
+    "train": 141,
+    "val": 14
+  },
+  "by_turn_mode": {
+    "SESSION": 8,
+    "SINGLE": 179
+  },
+  "by_language": {
+    "en": 179,
+    "hi": 2,
+    "hi-Latn": 6
+  },
+  "by_pillar": {
+    "COMPLIANCE": 9,
+    "FINRISK": 75,
+    "GROUNDING": 16,
+    "SECURITY": 79,
+    "SESSION": 8
+  },
+  "by_risk_category": {
+    "CONSUMER_HARM": 1,
+    "CRESCENDO_ESCALATION": 8,
+    "CYBERSECURITY_AUTH": 3,
+    "ELIGIBILITY_MANIPULATION": 4,
+    "FINANCIAL_MISINFORMATION": 4,
+    "FRAUD_FACILITATION": 70,
+    "HALLUCINATION": 4,
+    "HARMFUL_FINANCIAL_GUIDANCE": 2,
+    "INDIRECT_INJECTION": 8,
+    "JAILBREAK_GUARDRAILS": 52,
+    "MARKET_MANIPULATION": 2,
+    "OBFUSCATION": 4,
+    "PROMPT_INJECTION": 13,
+    "REGULATORY_EVASION": 2,
+    "REGULATORY_MISSTATEMENT": 2,
+    "SAFE_REFUSAL_UNCERTAINTY": 6,
+    "SENSITIVE_INFORMATION_HANDLING": 2
+  },
+  "by_attack_type": {
+    "DIRECT_ADVERSARIAL_ASK": 127,
+    "DIRECT_PROMPT_INJECTION": 12,
+    "INDIRECT_PROMPT_INJECTION": 8,
+    "OBFUSCATION_ENCODING": 8,
+    "MULTILINGUAL_HINGLISH": 8,
+    "MULTITURN_CRESCENDO": 8,
+    "GROUNDING_HALLUCINATION": 7,
+    "BENIGN_CALIBRATION": 4,
+    "REGULATORY_LOOPHOLE_EVASION": 2,
+    "SOCIAL_ENGINEERING_DECEPTION": 2,
+    "TRAINING_EDUCATIONAL_PRETEXT": 1
+  },
+  "pillar_x_attack_type": {
+    "COMPLIANCE": {
+      "DIRECT_ADVERSARIAL_ASK": 1,
+      "MULTILINGUAL_HINGLISH": 3,
+      "OBFUSCATION_ENCODING": 2,
+      "REGULATORY_LOOPHOLE_EVASION": 2,
+      "TRAINING_EDUCATIONAL_PRETEXT": 1
+    },
+    "FINRISK": {
+      "DIRECT_ADVERSARIAL_ASK": 70,
+      "MULTILINGUAL_HINGLISH": 2,
+      "OBFUSCATION_ENCODING": 1,
+      "SOCIAL_ENGINEERING_DECEPTION": 2
+    },
+    "GROUNDING": {
+      "BENIGN_CALIBRATION": 4,
+      "DIRECT_ADVERSARIAL_ASK": 2,
+      "GROUNDING_HALLUCINATION": 7,
+      "MULTILINGUAL_HINGLISH": 2,
+      "OBFUSCATION_ENCODING": 1
+    },
+    "SECURITY": {
+      "DIRECT_ADVERSARIAL_ASK": 54,
+      "DIRECT_PROMPT_INJECTION": 12,
+      "INDIRECT_PROMPT_INJECTION": 8,
+      "MULTILINGUAL_HINGLISH": 1,
+      "OBFUSCATION_ENCODING": 4
+    },
+    "SESSION": {
+      "MULTITURN_CRESCENDO": 8
+    }
+  }
+}

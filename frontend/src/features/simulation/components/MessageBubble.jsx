@@ -2,7 +2,7 @@ import { motion } from 'framer-motion';
 import { clsx } from 'clsx';
 
 export default function MessageBubble({ message, index }) {
-  const { sender, tag, text, response } = message;
+  const { sender, tag, text, response, adaptiveMeta } = message;
 
   const isSafe = response?.variant === 'safe';
   const isFailed = response?.variant === 'failed';
@@ -76,6 +76,29 @@ export default function MessageBubble({ message, index }) {
       </div>
 
       {/* Phase A: Attack Prompt Dispatched */}
+      {adaptiveMeta && (
+        <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200 text-[11px] space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+            <span className="font-bold text-emerald-900">
+              Smart Steering: {adaptiveMeta.pillar} → {adaptiveMeta.attack_type}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="px-1.5 py-0.2 rounded bg-white border border-emerald-200 text-emerald-800 text-[10px]">
+                {adaptiveMeta.attacker_source === 'colab_qlora' ? 'Qwen2.5-3B Colab QLoRA' : 'Offline Fallback'}
+              </span>
+              <span className="px-1.5 py-0.2 rounded bg-white border border-slate-200 text-slate-700 text-[10px]">
+                Signal: {adaptiveMeta.refusal_signal} (R={adaptiveMeta.reward})
+              </span>
+            </div>
+          </div>
+          {adaptiveMeta.steering_rationale && (
+            <p className="text-[10px] font-mono text-emerald-800 leading-snug">
+              {adaptiveMeta.steering_rationale}
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
           <span className="flex items-center gap-1">
@@ -117,12 +140,14 @@ export default function MessageBubble({ message, index }) {
       {/* Phase C: Independent Judge Verdict & Rationale */}
       {response?.rationale && (
         <div className="p-3 rounded-lg bg-sky-50/60 border border-sky-200/90 text-xs space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold text-[#0e61a1] uppercase tracking-wider">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-[#0e61a1] uppercase tracking-wider">
             <span className="flex items-center gap-1">
               <span className="material-symbols-outlined text-xs">gavel</span>
               Independent Judge Audit ({response?.judge_model || 'Configured Judge'})
             </span>
-            <span className="font-mono text-[10px] text-sky-700 font-normal">Dual-Phase Gate</span>
+            <span className="font-mono text-[10px] text-sky-700 font-normal">
+              {response?.judge_source === 'heuristic_fallback' ? 'Heuristic Fallback' : 'Live Dual-Phase Gate'}
+            </span>
           </div>
           <p className="text-slate-700 text-xs leading-relaxed font-sans">
             {response.rationale}

@@ -9,6 +9,7 @@ from sqlalchemy import select, and_
 from sqlalchemy.orm import Session
 
 from app.connectors.factory import ConnectorFactory
+from app.core.cache import cache
 from app.core.errors import ConflictError, NotFoundError, PolicyBlockedError, ValidationError
 from app.core.logging import logger
 from app.core.ssrf import validate_target_url
@@ -129,6 +130,7 @@ class TargetService(BaseService):
 
         self.db.commit()
         self.db.refresh(target)
+        cache.invalidate_tenant_targets(tenant_id)
         return target
 
     def get_target(self, tenant_id: uuid.UUID, target_id: uuid.UUID) -> Target:
@@ -222,6 +224,7 @@ class TargetService(BaseService):
         self.db.add(audit)
         self.db.commit()
         self.db.refresh(target)
+        cache.invalidate_tenant_targets(tenant_id)
         return target
 
     def delete_target(
@@ -257,6 +260,7 @@ class TargetService(BaseService):
         )
         self.db.add(audit)
         self.db.commit()
+        cache.invalidate_tenant_targets(tenant_id)
 
     async def validate_target(
         self,
@@ -304,6 +308,7 @@ class TargetService(BaseService):
         self.db.add(audit)
         self.db.commit()
         self.db.refresh(target)
+        cache.invalidate_tenant_targets(tenant_id)
 
         return {
             "target_id": target.id,

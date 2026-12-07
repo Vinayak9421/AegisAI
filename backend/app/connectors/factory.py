@@ -29,13 +29,16 @@ class ConnectorFactory:
             if target.model_ref and "model" not in req_profile:
                 req_profile["model"] = target.model_ref
 
-            # Auto-detect default model for Google Gemini if not set
-            if target.endpoint_url and "generativelanguage.googleapis.com" in target.endpoint_url.lower():
+            endpoint_url = target.endpoint_url
+            # Auto-detect default model for Google Gemini if not set, and fix the endpoint to use OpenAI compatibility
+            if endpoint_url and "generativelanguage.googleapis.com" in endpoint_url.lower():
                 if "model" not in req_profile:
-                    req_profile["model"] = "gemini-3.8-flash"
+                    req_profile["model"] = target.model_ref or "gemini-1.5-flash"
+                if "openai" not in endpoint_url.lower():
+                    endpoint_url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 
             return HostedConnector(
-                endpoint_url=target.endpoint_url,
+                endpoint_url=endpoint_url,
                 decrypted_credential=decrypted_credential,
                 request_profile=req_profile,
                 connector_profile_name=profile_name,

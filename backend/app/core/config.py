@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     JUDGE_TIMEOUT: float = 30.0
     JUDGE_RETRY_BUDGET: int = 2
 
+    # Adaptive Attacker (Track B — Colab/Kaggle Qwen2.5-3B QLoRA via Cloudflare Tunnel)
+    ADAPTIVE_ATTACKER_URL: Optional[str] = None
+    ADAPTIVE_ATTACKER_API_KEY: Optional[str] = None
+    ADAPTIVE_ATTACKER_MODEL: str = "aegis-attacker-qwen2.5-3b"
+    ADAPTIVE_ATTACKER_TIMEOUT: float = 45.0
+
     # Retention & Privacy
     RAW_EVIDENCE_RETENTION_DAYS: int = 90
     AUDIT_RETENTION_DAYS: int = 365

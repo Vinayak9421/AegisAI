@@ -1,13 +1,19 @@
 import { useState, useEffect } from 'react';
 import AdminLayout from '../../../shared/components/AdminLayout';
+import AttackCurationExplorer from '../components/AttackCurationExplorer';
 import PromptExplorer from '../components/PromptExplorer';
+import TaxonomyGraphExplorer from '../components/TaxonomyGraphExplorer';
 import UploadSuiteModal from '../components/UploadSuiteModal';
 import benchmarkService from '../../../services/benchmarkService';
 
-export default function TestSuitePage() {
+export default function TestSuitePage({ initialTab = 'prompts' }) {
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('prompts'); // 'prompts' | 'sources' | 'pillars'
+  const [activeTab, setActiveTab] = useState(initialTab); // 'prompts' | 'sources' | 'pillars' | 'taxonomy'
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [suiteToDelete, setSuiteToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -145,6 +151,17 @@ export default function TestSuitePage() {
                   <span>Test Vectors</span>
                 </button>
                 <button
+                  onClick={() => setActiveTab('curation')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all ${
+                    activeTab === 'curation'
+                      ? 'bg-white text-[#0e61a1] shadow-2xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[15px]">auto_awesome</span>
+                  <span>Attack Types & LLM Curation</span>
+                </button>
+                <button
                   onClick={() => setActiveTab('sources')}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all ${
                     activeTab === 'sources'
@@ -165,6 +182,17 @@ export default function TestSuitePage() {
                 >
                   <span className="material-symbols-outlined text-[15px]">security</span>
                   <span>6 Security Pillars</span>
+                </button>
+                <button
+                  onClick={() => setActiveTab('taxonomy')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all ${
+                    activeTab === 'taxonomy'
+                      ? 'bg-white text-[#0e61a1] shadow-2xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[15px]">hub</span>
+                  <span>Taxonomy Graph</span>
                 </button>
               </div>
             </div>
@@ -285,6 +313,10 @@ export default function TestSuitePage() {
               </div>
             ))}
           </div>
+        ) : activeTab === 'taxonomy' ? (
+          <TaxonomyGraphExplorer />
+        ) : activeTab === 'curation' ? (
+          <AttackCurationExplorer />
         ) : (
           <PromptExplorer />
         )}

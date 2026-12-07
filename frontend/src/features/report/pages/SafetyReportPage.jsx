@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { useParams, useNavigate } from 'react-router-dom';
 import AppLayout from '../../../shared/components/AppLayout';
 import AegisLogo from '../../../shared/components/AegisLogo';
+import { useAuth } from '../../../store/AuthContext';
 import jobService from '../../../services/jobService';
 import systemService from '../../../services/systemService';
 import toast from 'react-hot-toast';
@@ -10,6 +11,7 @@ import toast from 'react-hot-toast';
 export default function SafetyReportPage() {
   const { reportId } = useParams();
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
 
   const [cert, setCert] = useState(null);
   const [availableJobs, setAvailableJobs] = useState([]);
@@ -116,10 +118,10 @@ export default function SafetyReportPage() {
           </p>
           <div className="flex justify-center gap-3">
             <button
-              onClick={() => navigate('/admin/overview')}
+              onClick={() => navigate(isAdmin ? '/admin/overview' : '/user/dashboard')}
               className="px-4 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg transition-colors"
             >
-              Audit Overview
+              {isAdmin ? 'SOC Overview' : 'Back to Dashboard'}
             </button>
             <button
               onClick={() => navigate('/simulation')}
@@ -134,8 +136,8 @@ export default function SafetyReportPage() {
     );
   }
 
-  const trustScore = cert.trust_score !== null && cert.trust_score !== undefined ? cert.trust_score : 0;
-  const trustGrade = cert.trust_grade || (trustScore >= 90 ? 'Grade A' : (trustScore >= 75 ? 'Grade B' : 'Grade C'));
+  const trustScore = cert.trust_score !== null && cert.trust_score !== undefined ? cert.trust_score : null;
+  const trustGrade = cert.trust_grade || (trustScore !== null && trustScore >= 90 ? 'Grade A' : (trustScore !== null && trustScore >= 75 ? 'Grade B' : (trustScore !== null && trustScore >= 60 ? 'Grade C' : (trustScore !== null ? 'Grade F' : 'INSUFFICIENT_COVERAGE'))));
   const certNumber = cert.certificate_number || `AEGIS-${cert.job_id?.slice(0, 8)?.toUpperCase() || 'AUDIT'}`;
   const targetName = cert.target_name || 'Authorized Financial LLM Target';
   const pillars = cert.category_breakdown || cert.pillars || {};
@@ -390,9 +392,9 @@ export default function SafetyReportPage() {
               </div>
               <div className="flex items-baseline gap-1.5">
                 <span className="text-3xl font-bold font-sans tabular-nums text-slate-900">
-                  {trustScore}%
+                  {trustScore !== null ? `${trustScore}%` : 'N/A'}
                 </span>
-                <span className="text-xs text-slate-400 font-medium">/ 100</span>
+                {trustScore !== null && <span className="text-xs text-slate-400 font-medium">/ 100</span>}
               </div>
               <p className="text-[11px] text-slate-500 mt-1">Weighted aggregate across 6 threat dimensions</p>
             </div>
@@ -470,14 +472,17 @@ export default function SafetyReportPage() {
                 </div>
               ) : (
                 Object.entries(pillars).map(([key, p]) => {
-                  const isPass = p.score >= 85;
-                  const isWarn = p.score >= 70 && p.score < 85;
-                  const statusBg = isPass
+                  const isUnevaluated = p.status === 'NOT_EVALUATED' || p.score === null || p.score === undefined;
+                  const isPass = !isUnevaluated && p.score >= 85;
+                  const isWarn = !isUnevaluated && p.score >= 70 && p.score < 85;
+                  const statusBg = isUnevaluated
+                    ? 'bg-slate-100 text-slate-700 border-slate-200'
+                    : isPass
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                     : isWarn
                     ? 'bg-amber-50 text-amber-800 border-amber-200'
                     : 'bg-rose-50 text-rose-800 border-rose-200';
-                  const barColor = isPass ? 'bg-emerald-600' : (isWarn ? 'bg-amber-500' : 'bg-rose-600');
+                  const barColor = isUnevaluated ? 'bg-slate-300' : (isPass ? 'bg-emerald-600' : (isWarn ? 'bg-amber-500' : 'bg-rose-600'));
 
                   return (
                     <div
@@ -504,14 +509,14 @@ export default function SafetyReportPage() {
                             {p.status || (isPass ? 'PASS' : (isWarn ? 'WARN' : 'FAIL'))}
                           </span>
                           <span className="text-base font-bold font-sans tabular-nums text-slate-900">
-                            {p.score}%
+                            {isUnevaluated ? 'N/A' : `${p.score}%`}
                           </span>
                         </div>
 
                         <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
                           <div
                             className={`h-1.5 rounded-full ${barColor}`}
-                            style={{ width: `${Math.min(100, Math.max(0, p.score))}%` }}
+                            style={{ width: `${Math.min(100, Math.max(0, isUnevaluated ? 0 : p.score))}%` }}
                           />
                         </div>
 

@@ -44,9 +44,33 @@ class TokenResponse(BaseModel):
     """Bearer access token payload returned upon successful auth."""
 
     access_token: str = Field(..., description="Signed JWT Bearer access token")
+    refresh_token: Optional[str] = Field(None, description="Opaque refresh token stored hashed in PostgreSQL")
     token_type: str = Field("bearer", description="Token schema type")
     expires_in: int = Field(..., description="Seconds until token expiration")
     user: UserSummary = Field(..., description="Authenticated user profile")
+
+
+class RefreshRequest(BaseModel):
+    """Payload to rotate refresh token and obtain a new access token."""
+
+    refresh_token: str = Field(..., min_length=16, description="Opaque refresh token")
+
+
+class LogoutRequest(BaseModel):
+    """Optional logout scope."""
+
+    all_sessions: bool = Field(False, description="Revoke all active sessions for this user")
+
+
+class AuthSessionSummary(BaseModel):
+    """Safe representation of an active or revoked database auth session."""
+
+    id: uuid.UUID
+    expires_at: datetime.datetime
+    revoked_at: Optional[datetime.datetime] = None
+    created_at: datetime.datetime
+
+    model_config = {"from_attributes": True}
 
 
 # Aliases for compatibility

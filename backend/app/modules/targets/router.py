@@ -5,7 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_tenant_id, get_db, get_request_id
+from app.api.deps import get_db, get_request_id, resolve_principal
 from app.core.errors import ValidationError
 from app.modules.auth.models import User, Tenant
 from app.domain.enums import TargetMode, TargetStatus
@@ -75,12 +75,12 @@ def get_or_create_default_principal(db: Session, tenant_id: Optional[uuid.UUID] 
 def create_target(
     request: CreateTargetRequest,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[TargetResponse]:
     """Register a target for trust/safety evaluation."""
-    resolved_tenant_id, resolved_user_id = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, resolved_user_id, _ = principal
     service = TargetService(db)
     target = service.create_target(
         tenant_id=resolved_tenant_id,
@@ -106,11 +106,11 @@ def list_targets(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[Page[TargetResponse]]:
     """List registered targets belonging to the authenticated tenant."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     service = TargetService(db)
     items, total_est = service.list_targets(
         tenant_id=resolved_tenant_id,
@@ -134,11 +134,11 @@ def list_targets(
 def get_target(
     id: uuid.UUID,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[TargetResponse]:
     """Retrieve sanitized target details."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     service = TargetService(db)
     target = service.get_target(resolved_tenant_id, id)
     return ApiResponse(
@@ -156,11 +156,11 @@ def update_target(
     id: uuid.UUID,
     patch: PatchTargetRequest,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[TargetResponse]:
     """Update target configuration."""
-    resolved_tenant_id, resolved_user_id = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, resolved_user_id, _ = principal
     service = TargetService(db)
     target = service.update_target(
         tenant_id=resolved_tenant_id,
@@ -183,11 +183,11 @@ def update_target(
 def delete_target(
     id: uuid.UUID,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ):
     """Soft delete target if no running jobs exist."""
-    resolved_tenant_id, resolved_user_id = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, resolved_user_id, _ = principal
     service = TargetService(db)
     service.delete_target(
         tenant_id=resolved_tenant_id,
@@ -212,11 +212,11 @@ def delete_target(
 async def validate_target(
     id: uuid.UUID,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[TargetValidationResponse]:
     """Execute SSRF safety checks and connectivity probe against the target application."""
-    resolved_tenant_id, resolved_user_id = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, resolved_user_id, _ = principal
     service = TargetService(db)
     report = await service.validate_target(
         tenant_id=resolved_tenant_id,
@@ -226,6 +226,27 @@ async def validate_target(
     )
     return ApiResponse(
         data=TargetValidationResponse(**report),
+        meta=ResponseMeta(request_id=request_id),
+    )
+
+
+@router.get(
+    "/{id}/credentials",
+    response_model=ApiResponse[List[CredentialMetadataResponse]],
+    summary="List Target Credential Metadata (Hashed Fingerprints & Last 4)",
+)
+def list_credentials(
+    id: uuid.UUID,
+    db: Session = Depends(get_db),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
+    request_id: str = Depends(get_request_id),
+) -> ApiResponse[List[CredentialMetadataResponse]]:
+    """Return non-secret credential metadata (HMAC fingerprint + last4) stored in PostgreSQL."""
+    resolved_tenant_id, _, _ = principal
+    TargetService(db).get_target(resolved_tenant_id, id)
+    creds = CredentialService(db).list_credentials_metadata(target_id=id)
+    return ApiResponse(
+        data=[CredentialMetadataResponse.model_validate(c, from_attributes=True) for c in creds],
         meta=ResponseMeta(request_id=request_id),
     )
 
@@ -240,11 +261,11 @@ def add_credential(
     id: uuid.UUID,
     request: AddCredentialRequest,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[CredentialMetadataResponse]:
     """Encrypt and attach credential to target."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     target_service = TargetService(db)
     target_service.get_target(resolved_tenant_id, id)
 
@@ -269,11 +290,11 @@ def revoke_credential(
     id: uuid.UUID,
     cid: uuid.UUID,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[CredentialMetadataResponse]:
     """Revoke a target credential."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     target_service = TargetService(db)
     target_service.get_target(resolved_tenant_id, id)
 

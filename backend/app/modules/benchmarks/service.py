@@ -11,6 +11,7 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.cache import cache
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.logging import logger
 from app.domain.enums import (
@@ -86,6 +87,7 @@ class BenchmarkService(BaseService):
         self.db.add(source)
         self.db.commit()
         self.db.refresh(source)
+        cache.invalidate_benchmarks()
         logger.info(f"Registered benchmark source '{source.name}' (revision: {source.revision})")
         return source
 
@@ -109,6 +111,7 @@ class BenchmarkService(BaseService):
 
         self.db.delete(source)
         self.db.commit()
+        cache.invalidate_benchmarks()
         logger.info(f"Deleted benchmark source '{source.name}' ({source_id}) with {len(case_ids)} test cases")
         return True
 
@@ -148,7 +151,14 @@ class BenchmarkService(BaseService):
         source_type: Optional[BenchmarkSourceType] = None,
         status: Optional[BenchmarkSourceStatus] = None,
     ) -> List[BenchmarkSourceSummaryResponse]:
-        """List all benchmark sources matching filters with summary statistics."""
+        """List all benchmark sources matching filters with summary statistics (cache-aside)."""
+        st_key = source_type.value if source_type else "ALL"
+        status_key = status.value if status else "ALL"
+        cache_key = f"bench:sources:{st_key}:{status_key}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return [BenchmarkSourceSummaryResponse.model_validate(item) for item in cached]
+
         stmt = select(BenchmarkSource.id)
         if source_type:
             stmt = stmt.where(BenchmarkSource.source_type == source_type)
@@ -157,7 +167,9 @@ class BenchmarkService(BaseService):
         stmt = stmt.order_by(BenchmarkSource.created_at.desc())
 
         source_ids = list(self.db.scalars(stmt).all())
-        return [self.get_source_summary(sid) for sid in source_ids]
+        summaries = [self.get_source_summary(sid) for sid in source_ids]
+        cache.set(cache_key, [s.model_dump(mode="json") for s in summaries], ttl_seconds=900)
+        return summaries
 
     def ingest_test_cases(
         self,
@@ -242,6 +254,7 @@ class BenchmarkService(BaseService):
         source.manifest_hash = new_manifest_hash
 
         self.db.commit()
+        cache.invalidate_benchmarks()
 
         stmt_total = select(func.count(TestCase.id)).where(TestCase.source_id == source_id)
         total_source_cases = self.db.scalar(stmt_total) or 0

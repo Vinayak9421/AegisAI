@@ -42,6 +42,13 @@ export const targetService = {
   },
 
   /**
+   * List stored masked/fingerprinted credentials for a target.
+   */
+  async listCredentials(targetId) {
+    return apiClient.get(`/targets/${targetId}/credentials`);
+  },
+
+  /**
    * Run connection and health verification probe on target.
    */
   async verifyTarget(targetId) {

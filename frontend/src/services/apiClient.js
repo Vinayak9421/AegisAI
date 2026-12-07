@@ -9,10 +9,46 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/
 class ApiClient {
   constructor(baseUrl = API_BASE_URL) {
     this.baseUrl = baseUrl;
+    this._refreshPromise = null;
   }
 
   getAuthToken() {
     return localStorage.getItem('aegis_token');
+  }
+
+  getRefreshToken() {
+    return localStorage.getItem('aegis_refresh_token');
+  }
+
+  async _tryRefreshToken() {
+    const refreshToken = this.getRefreshToken();
+    if (!refreshToken) return null;
+    if (!this._refreshPromise) {
+      this._refreshPromise = (async () => {
+        try {
+          const resp = await fetch(`${this.baseUrl}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ refresh_token: refreshToken }),
+          });
+          if (!resp.ok) return null;
+          const payload = await resp.json();
+          const data = payload?.data || payload;
+          if (data?.access_token) {
+            localStorage.setItem('aegis_token', data.access_token);
+            if (data.refresh_token) localStorage.setItem('aegis_refresh_token', data.refresh_token);
+            if (data.user) localStorage.setItem('aegis_user', JSON.stringify(data.user));
+            return data.access_token;
+          }
+          return null;
+        } catch {
+          return null;
+        } finally {
+          this._refreshPromise = null;
+        }
+      })();
+    }
+    return this._refreshPromise;
   }
 
   getTenantId() {
@@ -26,7 +62,7 @@ class ApiClient {
     }
   }
 
-  async request(endpoint, options = {}) {
+  async request(endpoint, options = {}, _retried = false) {
     const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint}`;
     const token = this.getAuthToken();
     const tenantId = this.getTenantId();
@@ -49,9 +85,20 @@ class ApiClient {
     try {
       const response = await fetch(url, config);
 
-      if (response.status === 401) {
-        // Token expired or invalid
+      if (
+        response.status === 401 &&
+        !_retried &&
+        !endpoint.startsWith('/auth/login') &&
+        !endpoint.startsWith('/auth/register') &&
+        !endpoint.startsWith('/auth/refresh')
+      ) {
+        const refreshedToken = await this._tryRefreshToken();
+        if (refreshedToken) {
+          return this.request(endpoint, options, true);
+        }
+        // Refresh failed or absent -> clear session
         localStorage.removeItem('aegis_token');
+        localStorage.removeItem('aegis_refresh_token');
         localStorage.removeItem('aegis_user');
         if (!window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/register')) {
           window.dispatchEvent(new CustomEvent('aegis_auth_expired'));

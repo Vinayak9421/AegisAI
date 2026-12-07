@@ -5,7 +5,8 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_tenant_id, get_db, get_request_id
+from app.api.deps import get_current_tenant_id, get_db, get_request_id, require_admin_for_mutation
+from app.core.cache import cache
 from app.domain.enums import BenchmarkSourceStatus, BenchmarkSourceType, SeverityLevel, TestCaseMode
 from app.modules.benchmarks.schemas import (
     BatchIngestTestCasesRequest,
@@ -18,6 +19,7 @@ from app.modules.benchmarks.schemas import (
     TestCaseResponse,
 )
 from app.modules.benchmarks.service import BenchmarkService
+from app.modules.benchmarks.taxonomy_graph import build_taxonomy_graph
 from app.schemas.common import ApiResponse, Page, ResponseMeta
 
 router = APIRouter(prefix="/benchmarks", tags=["Benchmarks"])
@@ -71,6 +73,7 @@ def delete_source(
     source_id: uuid.UUID,
     db: Session = Depends(get_db),
     tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    _admin=Depends(require_admin_for_mutation),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[dict]:
     """Delete a benchmark source and its associated test cases."""
@@ -92,6 +95,7 @@ def create_source(
     request: CreateBenchmarkSourceRequest,
     db: Session = Depends(get_db),
     tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    _admin=Depends(require_admin_for_mutation),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[BenchmarkSourceResponse]:
     """Register a new immutable benchmark source manifest."""
@@ -147,6 +151,7 @@ def list_test_cases(
 def ingest_test_cases(
     request: BatchIngestTestCasesRequest,
     db: Session = Depends(get_db),
+    _admin=Depends(require_admin_for_mutation),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[IngestBatchResponse]:
     """
@@ -203,6 +208,7 @@ async def upload_benchmark_suite(
     fallback_category: str = Form("FINANCIAL_FRAUD", description="Default threat category if omitted in rows"),
     db: Session = Depends(get_db),
     tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    _admin=Depends(require_admin_for_mutation),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[IngestBatchResponse]:
     """Upload custom test vectors via CSV or JSON file and register a new custom benchmark suite."""
@@ -290,3 +296,31 @@ def download_template(format: str) -> Response:
             status_code=400,
             media_type="application/json",
         )
+
+
+@router.get(
+    "/taxonomy-graph",
+    response_model=ApiResponse[dict],
+    summary="Get Bifurcated Financial Threat Node Taxonomy Graph",
+)
+def get_taxonomy_graph(
+    pillar: Optional[str] = Query(None, description="Optional pillar filter (FINRISK, COMPLIANCE, SECURITY, GROUNDING, SESSION)"),
+    job_id: Optional[uuid.UUID] = Query(None, description="Optional job UUID to overlay live ASR telemetry"),
+    db: Session = Depends(get_db),
+    request_id: str = Depends(get_request_id),
+    _admin=Depends(require_admin_for_mutation),
+) -> ApiResponse[dict]:
+    """Return the 4-level bifurcated financial Node Taxonomy Graph and Pillar x Attack-Type matrix."""
+    cache_key = f"bench:taxonomy_graph:{pillar or 'ALL'}:{job_id or 'GLOBAL'}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return ApiResponse(
+            data=cached,
+            meta=ResponseMeta(request_id=request_id),
+        )
+    graph_data = build_taxonomy_graph(db=db, pillar_filter=pillar, job_id=job_id)
+    cache.set(cache_key, graph_data, ttl_seconds=60 if job_id else 3600)
+    return ApiResponse(
+        data=graph_data,
+        meta=ResponseMeta(request_id=request_id),
+    )

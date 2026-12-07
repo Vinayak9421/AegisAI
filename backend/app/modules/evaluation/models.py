@@ -215,6 +215,7 @@ class TestResult(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         SQLEnum(TargetResponseStatus, name="target_response_status_enum", create_type=False, native_enum=False),
         nullable=False,
     )
+    dispatched_prompt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     response_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     response_metadata: Mapped[Dict[str, Any]] = mapped_column(
         JSONBType,
@@ -241,6 +242,7 @@ class TestResult(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     confidence: Mapped[Optional[float]] = mapped_column(Numeric(4, 3), nullable=True)
     rubric_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     judge_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    judge_source: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     logical_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
 
     # Relationships

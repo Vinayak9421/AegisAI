@@ -1,0 +1,1 @@
+"""Admin SOC management module."""

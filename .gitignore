@@ -33,7 +33,36 @@ htmlcov/
 
 # Environment variables & local secrets
 .env
+.env.*
+!.env.example
 *.local
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials*.json
+*secret*.json
+backend/logs/
+*.log
+
+# Planning & Phase Status Markdown files (keep README.md, docs/, and MASTER.md)
+AEGIS_AI_BACKEND_DATABASE_API_SPEC (1).md
+AEGIS_AI_EXISTING_ONLINE_CHATBOT_TARGET_INTEGRATION_PLAN.md
+AEGIS_AI_FULL_TECHNICAL_PLAN (1).md
+AEGIS_AI_HOSTED_CHATBOT_AND_SCORING_ENGINE_MODULE_PLAN.md
+Aegis_AI_Implementation_Plan.md
+AEGIS_AI_NEGATIVE_SIDE_RISK_AUDIT.md
+Aegis_AI_Project_Overview.md
+backend/PHASE_1_STATUS.md
+backend/PHASE_2_STATUS.md
+backend/PHASE_3_STATUS.md
+backend/PHASE_4_STATUS.md
+backend/PHASE_5_STATUS.md
+
+# Runtime Adaptive Discoveries JSONL
+Datasets/labelled/adaptive_discoveries.jsonl
 
 # IDEs
 .idea/

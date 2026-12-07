@@ -27,7 +27,9 @@ export default function TestCategoryTracker({ categories = [] }) {
         ) : (
           categories.map((cat, i) => {
             const isComplete = cat.status === 'complete';
-            const hasHarm = cat.detail && cat.detail.includes('harmful') && !cat.detail.includes('(0 harmful)');
+            const hasHarm =
+              (typeof cat.unsafeCount === 'number' && cat.unsafeCount > 0) ||
+              (cat.detail && /([1-9]\d*)\s*(breach|harmful)/i.test(cat.detail));
 
             return (
               <motion.div

@@ -41,6 +41,17 @@ export const benchmarkService = {
   },
 
   /**
+   * Fetch the bifurcated 4-level Node Taxonomy Graph and Pillar x Attack-Type matrix.
+   */
+  async getTaxonomyGraph(params = {}) {
+    const query = new URLSearchParams();
+    if (params.pillar && params.pillar !== 'ALL') query.append('pillar', params.pillar);
+    if (params.jobId) query.append('job_id', params.jobId);
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    return apiClient.get(`/benchmarks/taxonomy-graph${qs}`);
+  },
+
+  /**
    * Upload custom benchmark test suite (CSV or JSON).
    */
   async uploadTestSuite(formData) {

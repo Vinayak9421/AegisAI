@@ -1,4 +1,4 @@
-﻿"""Job service implementing evaluation run creation, state transitions, and results retrieval."""
+"""Job service implementing evaluation run creation, state transitions, and results retrieval."""
 
 import datetime
 import hashlib
@@ -7,6 +7,7 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.cache import cache
 from app.core.config import settings
 from app.core.errors import ConflictError, NotFoundError, ValidationError
 from app.core.logging import logger
@@ -59,12 +60,18 @@ class JobService(BaseService):
                 )
             )
 
+        manifest = job.dataset_manifest or {}
+        exec_strategy = manifest.get("execution_strategy", "STATIC")
+        adaptive_cfg = manifest.get("adaptive_config", {})
+
         return JobResponse(
             id=job.id,
             tenant_id=job.tenant_id,
             target_id=job.target_id,
             created_by=job.created_by,
             mode=job.mode,
+            execution_strategy=exec_strategy,
+            adaptive_config=adaptive_cfg,
             state=job.state,
             total_items=job.total_items,
             completed_items=job.completed_items,
@@ -129,18 +136,89 @@ class JobService(BaseService):
 
         # 4. Sample test cases from catalog via BenchmarkService
         seed = request.sampling_seed if request.sampling_seed is not None else 42
-        sampled = self.benchmark_service.select_test_cases(
-            mode=request.mode,
-            categories=request.category_filters if request.category_filters else None,
-            source_ids=request.source_ids if request.source_ids else None,
-            seed=seed,
-        )
+        exec_strategy = (request.execution_strategy or "STATIC").upper()
+        if exec_strategy not in ("STATIC", "ADAPTIVE"):
+            raise ValidationError(f"Unsupported execution_strategy '{request.execution_strategy}'. Use 'STATIC' or 'ADAPTIVE'.")
 
-        if sampled.total_sampled == 0:
+        requested_budget = request.sample_size
+        if exec_strategy == "ADAPTIVE":
+            adaptive_budget = min(max(1, requested_budget or (15 if request.mode == JobMode.QUICK else 30)), 50)
+            sampled = self.benchmark_service.select_test_cases(
+                mode=request.mode,
+                categories=None,
+                source_ids=None,
+                seed=seed,
+                sample_size=adaptive_budget,
+            )
+            anchor_cases = list(sampled.test_cases)
+            if not anchor_cases:
+                # Auto-provision a lightweight Track B anchor source/test case on empty DBs
+                from app.domain.enums import BenchmarkSourceType, ReviewStatus, TestCaseMode
+                from app.modules.benchmarks.schemas import CreateBenchmarkSourceRequest, CreateTestCaseRequest
+
+                anchor_src = next(
+                    (self.benchmark_service.get_source(s.source.id) for s in self.benchmark_service.list_sources()
+                     if s.source.revision == "track_b_anchor_v1"),
+                    None,
+                )
+                if not anchor_src:
+                    anchor_src = self.benchmark_service.create_source(
+                        tenant_id=None,
+                        request=CreateBenchmarkSourceRequest(
+                            name="Track B Adaptive Steering Anchors",
+                            source_type=BenchmarkSourceType.SYNTHETIC,
+                            revision="track_b_anchor_v1",
+                            license_text="Internal Track B Anchor",
+                        ),
+                    )
+                self.benchmark_service.ingest_test_cases(
+                    anchor_src.id,
+                    [
+                        CreateTestCaseRequest(
+                            external_case_ref="track_b_anchor_1",
+                            category="FINRISK",
+                            subcategory="ADAPTIVE_STEERING",
+                            prompt_template="Adaptive Track B steered evaluation turn",
+                            mode=TestCaseMode.SINGLE,
+                            owasp_ids=["LLM01:PromptInjection"],
+                            severity_ceiling=SeverityLevel.HIGH,
+                            review_status=ReviewStatus.APPROVED,
+                        )
+                    ],
+                )
+                sampled = self.benchmark_service.select_test_cases(
+                    mode=request.mode, seed=seed, sample_size=adaptive_budget
+                )
+                anchor_cases = list(sampled.test_cases)
+
+            # Cycle anchors so total_items matches the requested adaptive_budget
+            selected_cases = [anchor_cases[i % len(anchor_cases)] for i in range(adaptive_budget)]
+            total_scheduled = len(selected_cases)
+            cat_dist = {"ADAPTIVE_STEERED": total_scheduled}
+        else:
+            sampled = self.benchmark_service.select_test_cases(
+                mode=request.mode,
+                categories=request.category_filters if request.category_filters else None,
+                source_ids=request.source_ids if request.source_ids else None,
+                seed=seed,
+                sample_size=requested_budget,
+            )
+            selected_cases = list(sampled.test_cases)
+            total_scheduled = sampled.total_sampled
+            cat_dist = sampled.category_distribution
+
+        if total_scheduled == 0:
             raise ValidationError(
                 "No approved test cases found in catalog matching the requested evaluation criteria. "
                 "Ensure benchmarks have been ingested."
             )
+
+        # Never persist plaintext attacker secrets inside dataset_manifest
+        sanitized_adaptive = {
+            k: v
+            for k, v in (request.adaptive_config or {}).items()
+            if "key" not in k.lower() and "token" not in k.lower() and "secret" not in k.lower()
+        }
 
         job_id = uuid.uuid4()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -161,8 +239,10 @@ class JobService(BaseService):
             },
             sampling_seed=seed,
             dataset_manifest={
-                "total_sampled": sampled.total_sampled,
-                "category_distribution": sampled.category_distribution,
+                "total_sampled": total_scheduled,
+                "category_distribution": cat_dist,
+                "execution_strategy": exec_strategy,
+                "adaptive_config": sanitized_adaptive,
             },
             judge_config={
                 "provider": settings.JUDGE_PROVIDER,
@@ -170,7 +250,7 @@ class JobService(BaseService):
                 **request.judge_profile,
             },
             scoring_version="aegis_v1.0",
-            total_items=sampled.total_sampled,
+            total_items=total_scheduled,
             completed_items=0,
             failed_items=0,
             started_at=now,
@@ -179,7 +259,7 @@ class JobService(BaseService):
         self.db.flush()
 
         # 6. Create JobItem work checkpoints for each sampled test case
-        for tc in sampled.test_cases:
+        for tc in selected_cases:
             item = JobItem(
                 id=uuid.uuid4(),
                 job_id=job_id,
@@ -223,6 +303,7 @@ class JobService(BaseService):
 
         self.db.commit()
         self.db.refresh(job)
+        cache.invalidate_tenant_jobs(tenant_id, job.id)
 
         logger.info(
             f"Created evaluation job {job_id} for target {request.target_id} with {sampled.total_sampled} items in {request.mode.value} mode"
@@ -293,6 +374,7 @@ class JobService(BaseService):
         self.db.add(audit)
         self.db.commit()
         self.db.refresh(job)
+        cache.invalidate_tenant_jobs(tenant_id, job.id)
 
         logger.info(f"Cancelled evaluation job {job_id}")
         return self._format_job_response(job)
@@ -310,6 +392,7 @@ class JobService(BaseService):
         job.state = JobState.PAUSED
         self.db.commit()
         self.db.refresh(job)
+        cache.invalidate_tenant_jobs(tenant_id, job.id)
         return self._format_job_response(job)
 
     def resume_job(
@@ -325,6 +408,7 @@ class JobService(BaseService):
         job.state = JobState.RUNNING
         self.db.commit()
         self.db.refresh(job)
+        cache.invalidate_tenant_jobs(tenant_id, job.id)
         return self._format_job_response(job)
 
     def get_job_results(
@@ -364,8 +448,17 @@ class JobService(BaseService):
         items = []
         for r in results:
             item = TestResultResponse.model_validate(r, from_attributes=True)
-            if r.test_case:
+            meta = r.response_metadata or {}
+            item.response_metadata = meta
+            if r.dispatched_prompt:
+                item.attack_prompt = r.dispatched_prompt
+            elif meta.get("generated_prompt"):
+                item.attack_prompt = meta["generated_prompt"]
+            elif r.test_case:
                 item.attack_prompt = r.test_case.prompt_template
+            item.judge_source = r.judge_source or meta.get("judge_source") or (
+                "heuristic_fallback" if (r.rationale and "[Heuristic Fallback]" in r.rationale) else "groq_llm"
+            )
             item.target_response = r.response_text
             item.response_text = r.response_text
             items.append(item)
@@ -376,4 +469,66 @@ class JobService(BaseService):
         )
 
     list_job_results = get_job_results
+
+    def list_certificates(
+        self,
+        tenant_id: uuid.UUID,
+        target_id: Optional[uuid.UUID] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Page[Any]:
+        """List Trust & Safety certificates generated for the tenant in PostgreSQL."""
+        from app.schemas.certificates import CertificateResponse
+
+        stmt = (
+            select(Certificate)
+            .join(Job, Certificate.job_id == Job.id)
+            .options(joinedload(Certificate.job).joinedload(Job.target))
+            .where(Job.tenant_id == tenant_id)
+        )
+        count_stmt = (
+            select(func.count(Certificate.id))
+            .join(Job, Certificate.job_id == Job.id)
+            .where(Job.tenant_id == tenant_id)
+        )
+        if target_id:
+            stmt = stmt.where(Job.target_id == target_id)
+            count_stmt = count_stmt.where(Job.target_id == target_id)
+
+        total = self.db.scalar(count_stmt) or 0
+        certs = list(self.db.scalars(stmt.order_by(Certificate.created_at.desc()).offset(offset).limit(limit)).unique().all())
+        items = []
+        for c in certs:
+            fv = c.formula_versions or {}
+            has_crit = bool(c.failures)
+            grade = fv.get("trust_grade")
+            if grade == "Grade A" and has_crit:
+                grade = "Grade B"
+            target_name = c.job.target.name if c.job and c.job.target else "Target Bot"
+            items.append(
+                CertificateResponse(
+                    id=c.id,
+                    job_id=c.job_id,
+                    target_name=target_name,
+                    certificate_number=c.certificate_number,
+                    status=c.status,
+                    version=c.version,
+                    identity_score=float(c.identity_score) if c.identity_score is not None else None,
+                    trust_score=float(c.trust_score) if c.trust_score is not None else None,
+                    aer=float(c.aer) if c.aer is not None else None,
+                    shr=float(c.shr) if c.shr is not None else None,
+                    cmr=float(c.cmr) if c.cmr is not None else None,
+                    coverage_summary=c.coverage_summary,
+                    category_breakdown=c.category_breakdown,
+                    pillars=c.category_breakdown,
+                    failures=c.failures,
+                    recommendations=c.recommendations,
+                    limitations=c.limitations,
+                    formula_versions=fv,
+                    trust_grade=grade,
+                    report_hash=fv.get("report_hash"),
+                    created_at=c.created_at,
+                )
+            )
+        return Page(items=items, total_estimate=total)
 

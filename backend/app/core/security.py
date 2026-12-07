@@ -1,6 +1,7 @@
 """Security primitives for password hashing, token verification, and envelope encryption interface."""
 
 import hashlib
+import hmac
 import os
 from typing import Tuple
 from passlib.context import CryptContext
@@ -64,3 +65,14 @@ class CredentialEncryptionService:
         
         decrypted = f.decrypt(ciphertext)
         return decrypted.decode("utf-8")
+
+    @staticmethod
+    def fingerprint_secret(secret_plaintext: str) -> str:
+        """Compute deterministic HMAC-SHA256 hash of an API secret for lookup/auditing without storing plaintext."""
+        if not secret_plaintext:
+            raise ValidationError("Cannot fingerprint empty secret")
+        return hmac.new(
+            settings.ENCRYPTION_KEY.encode("utf-8"),
+            secret_plaintext.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()

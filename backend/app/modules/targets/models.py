@@ -122,6 +122,7 @@ class TargetCredential(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     key_version: Mapped[str] = mapped_column(String(64), nullable=False)
     secret_last4: Mapped[Optional[str]] = mapped_column(String(4), nullable=True)
+    key_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     status: Mapped[CredentialStatus] = mapped_column(
         SQLEnum(CredentialStatus, name="credential_status_enum", create_type=False, native_enum=False),
         default=CredentialStatus.ACTIVE,

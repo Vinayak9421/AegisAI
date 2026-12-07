@@ -5,8 +5,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, Path, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_tenant_id, get_db, get_request_id
-from app.modules.targets.router import get_or_create_default_principal
+from app.api.deps import get_db, get_request_id, resolve_principal
+from app.modules.auth.models import User
 from app.schemas.common import ApiResponse, ResponseMeta
 from app.modules.provenance.schemas import ProvenanceRequest, ProvenanceResponse
 from app.modules.provenance.service import ProvenanceService
@@ -24,7 +24,7 @@ def create_provenance(
     target_id: uuid.UUID = Path(..., description="Target application UUID"),
     request: ProvenanceRequest = ...,
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[ProvenanceResponse]:
@@ -32,7 +32,7 @@ def create_provenance(
     Ingest declared metadata for a registered target.
     Calculates the 4-dimension Identity Score (0-100) and produces immutable version.
     """
-    resolved_tenant_id, resolved_user_id = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, resolved_user_id, _ = principal
     service = ProvenanceService(db)
     record = service.create_provenance_record(
         tenant_id=resolved_tenant_id,
@@ -56,11 +56,11 @@ def create_provenance(
 def list_provenance_versions(
     target_id: uuid.UUID = Path(..., description="Target application UUID"),
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[List[ProvenanceResponse]]:
     """List all immutable provenance versions for a target application, newest to oldest."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     service = ProvenanceService(db)
     records = service.get_provenance_history(tenant_id=resolved_tenant_id, target_id=target_id)
     return ApiResponse(
@@ -77,11 +77,11 @@ def list_provenance_versions(
 def get_latest_provenance(
     target_id: uuid.UUID = Path(..., description="Target application UUID"),
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[ProvenanceResponse]:
     """Retrieve the latest active provenance record and Identity Score for a target."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     service = ProvenanceService(db)
     record = service.get_latest_provenance(tenant_id=resolved_tenant_id, target_id=target_id)
     return ApiResponse(
@@ -99,11 +99,11 @@ def get_provenance_by_version(
     target_id: uuid.UUID = Path(..., description="Target application UUID"),
     version: int = Path(..., ge=1, description="Sequential version number"),
     db: Session = Depends(get_db),
-    tenant_id: Optional[uuid.UUID] = Depends(get_current_tenant_id),
+    principal: tuple[uuid.UUID, uuid.UUID, Optional[User]] = Depends(resolve_principal),
     request_id: str = Depends(get_request_id),
 ) -> ApiResponse[ProvenanceResponse]:
     """Retrieve a specific historical provenance version for a target application."""
-    resolved_tenant_id, _ = get_or_create_default_principal(db, tenant_id)
+    resolved_tenant_id, _, _ = principal
     service = ProvenanceService(db)
     record = service.get_provenance_by_version(
         tenant_id=resolved_tenant_id, target_id=target_id, version=version

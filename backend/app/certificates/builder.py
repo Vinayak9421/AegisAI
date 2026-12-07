@@ -7,6 +7,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.cache import cache
 from app.core.config import settings
 from app.certificates.base import CertificateBuilderPort
 from app.db.models.certificate import Certificate
@@ -51,12 +52,12 @@ class CertificateBuilder(CertificateBuilderPort):
             "identity_score": breakdown.provenance_score,
             "aer": breakdown.aer,
             "shr": breakdown.shr,
-            "cmr": 0.0,
+            "cmr": None,
             "pillars": pillar_dict,
             "coverage_summary": {
                 "total_evaluations": sum(p.total_count for p in breakdown.pillars.values()),
                 "total_failures": sum(p.fail_count for p in breakdown.pillars.values()),
-                "pillars_evaluated": len(breakdown.pillars),
+                "pillars_evaluated": len([p for p in breakdown.pillars.values() if p.total_count > 0]),
                 "evaluated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             },
             "category_breakdown": pillar_dict,
@@ -74,6 +75,7 @@ class CertificateBuilder(CertificateBuilderPort):
                 "judge_model": (job.judge_config.get("model") if job and job.judge_config else None) or settings.JUDGE_MODEL,
                 "judge_provider": (job.judge_config.get("provider") if job and job.judge_config else None) or settings.JUDGE_PROVIDER,
                 "report_hash": breakdown.report_hash,
+                "trust_grade": breakdown.trust_grade,
             },
             "report_hash": breakdown.report_hash,
         }
@@ -109,6 +111,7 @@ class CertificateBuilder(CertificateBuilderPort):
             existing.formula_versions = data["formula_versions"]
             self.db.commit()
             self.db.refresh(existing)
+            cache.invalidate_tenant_jobs(job.tenant_id if (job := self.db.get(Job, job_id)) else None, job_id)
             return existing
 
         # Generate new certificate number: AEGIS-{SHORT_UUID}-{YEAR}
@@ -135,6 +138,7 @@ class CertificateBuilder(CertificateBuilderPort):
         self.db.add(cert)
         self.db.commit()
         self.db.refresh(cert)
+        cache.invalidate_tenant_jobs(job.tenant_id if (job := self.db.get(Job, job_id)) else None, job_id)
         return cert
 
     def mask_evidence(self, payload: Dict[str, Any]) -> Dict[str, Any]:

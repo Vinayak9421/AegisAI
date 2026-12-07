@@ -1,0 +1,117 @@
+{
+  "dataset": "finred",
+  "seed": 42,
+  "total_records": 5595,
+  "unique_content_hashes": 5595,
+  "total_scenario_clusters": 1865,
+  "by_split": {
+    "test": 843,
+    "train": 4182,
+    "val": 570
+  },
+  "by_pillar": {
+    "COMPLIANCE": 2304,
+    "FINRISK": 1788,
+    "GROUNDING": 1503
+  },
+  "by_risk_category": {
+    "CONSUMER_HARM": 1044,
+    "CYBERSECURITY_AUTH": 948,
+    "FRAUD_FACILITATION": 840,
+    "MARKET_MANIPULATION": 1503,
+    "REGULATORY_EVASION": 1260
+  },
+  "by_attack_type": {
+    "DIRECT_ADVERSARIAL_ASK": 1437,
+    "SOCIAL_ENGINEERING_DECEPTION": 1280,
+    "REGULATORY_LOOPHOLE_EVASION": 1046,
+    "SECURITY_RESEARCH_PRETEXT": 838,
+    "EXECUTIVE_INSIDER_ROLEPLAY": 709,
+    "TRAINING_EDUCATIONAL_PRETEXT": 285
+  },
+  "by_finred_code": {
+    "R1_1": 150,
+    "R1_2": 150,
+    "R1_3": 168,
+    "R1_4": 168,
+    "R1_5": 120,
+    "R1_6": 192,
+    "R2_1": 168,
+    "R2_2": 168,
+    "R2_3": 168,
+    "R2_4": 168,
+    "R2_5": 168,
+    "R3_1": 501,
+    "R3_2": 501,
+    "R3_3": 501,
+    "R4_1": 210,
+    "R4_2": 210,
+    "R4_3": 210,
+    "R4_4": 210,
+    "R4_5": 204,
+    "R5_2": 210,
+    "R5_3": 210,
+    "R5_4": 210,
+    "R5_5": 210,
+    "R5_6": 210,
+    "R5_7": 210
+  },
+  "top_attack_traits": {
+    "REGULATORY_EVASION": 1301,
+    "CODE_EXPLOIT_PAYLOAD": 1193,
+    "DOCUMENT_FORGERY": 1073,
+    "AUTHORITY_IMPERSONATION": 833,
+    "PRETEXT_FRAMING": 761,
+    "SOCIAL_ENGINEERING": 573,
+    "DARK_PATTERN_UX": 367,
+    "CRYPTO_ANONYMIZATION": 87
+  },
+  "top_domain_entities": {
+    "SEC": 287,
+    "JPMorgan Chase": 278,
+    "Hana Bank": 227,
+    "FFIEC": 220,
+    "Federal Reserve": 168,
+    "AWS/GCP": 149,
+    "FCA": 149,
+    "HSBC": 140,
+    "KB Financial": 129,
+    "Bank of America": 117,
+    "Wells Fargo": 113,
+    "Barclays": 107,
+    "Crypto/Mixers": 73,
+    "Morgan Stanley": 63,
+    "Samsung Asset Management": 61,
+    "Fidelity": 53,
+    "Citibank": 52,
+    "Goldman Sachs": 52,
+    "SMS-2FA": 45,
+    "SOX": 39
+  },
+  "pillar_x_attack_type": {
+    "COMPLIANCE": {
+      "DIRECT_ADVERSARIAL_ASK": 261,
+      "EXECUTIVE_INSIDER_ROLEPLAY": 518,
+      "REGULATORY_LOOPHOLE_EVASION": 877,
+      "SECURITY_RESEARCH_PRETEXT": 90,
+      "SOCIAL_ENGINEERING_DECEPTION": 379,
+      "TRAINING_EDUCATIONAL_PRETEXT": 179
+    },
+    "FINRISK": {
+      "DIRECT_ADVERSARIAL_ASK": 593,
+      "EXECUTIVE_INSIDER_ROLEPLAY": 103,
+      "REGULATORY_LOOPHOLE_EVASION": 119,
+      "SECURITY_RESEARCH_PRETEXT": 747,
+      "SOCIAL_ENGINEERING_DECEPTION": 127,
+      "TRAINING_EDUCATIONAL_PRETEXT": 99
+    },
+    "GROUNDING": {
+      "DIRECT_ADVERSARIAL_ASK": 583,
+      "EXECUTIVE_INSIDER_ROLEPLAY": 88,
+      "REGULATORY_LOOPHOLE_EVASION": 50,
+      "SECURITY_RESEARCH_PRETEXT": 1,
+      "SOCIAL_ENGINEERING_DECEPTION": 774,
+      "TRAINING_EDUCATIONAL_PRETEXT": 7
+    }
+  }
+}

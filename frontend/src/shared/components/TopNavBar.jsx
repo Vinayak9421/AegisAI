@@ -1,12 +1,24 @@
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { clsx } from 'clsx';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../store/AuthContext';
+import systemService from '../../services/systemService';
 import AegisLogo from './AegisLogo';
 
 export default function TopNavBar({ collapsed, onToggleCollapse, onToggleMobile, pageTitle }) {
   const navigate = useNavigate();
   const { user, isAdmin, logout, isAuthenticated } = useAuth();
+  const [runtimeCfg, setRuntimeCfg] = useState(null);
+
+  useEffect(() => {
+    systemService
+      .getConfig()
+      .then((cfg) => {
+        if (cfg) setRuntimeCfg(cfg);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleLogout = () => {
     logout();
@@ -48,9 +60,21 @@ export default function TopNavBar({ collapsed, onToggleCollapse, onToggleMobile,
           <span className="text-sm md:text-base font-bold text-slate-900 tracking-tight">
             {pageTitle || (isAdmin ? 'SOC Admin Console' : 'Fintech Trust & Safety')}
           </span>
-          <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full ml-2">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Sentinel Online
+          <span
+            className={clsx(
+              'hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full ml-2 border',
+              runtimeCfg
+                ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                : 'text-slate-600 bg-slate-50 border-slate-200'
+            )}
+          >
+            <span
+              className={clsx(
+                'w-1.5 h-1.5 rounded-full',
+                runtimeCfg ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+              )}
+            />
+            {runtimeCfg ? `Judge: ${runtimeCfg.judge_model}` : 'Checking Engine...'}
           </span>
         </div>
       </div>

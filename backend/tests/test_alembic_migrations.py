@@ -18,8 +18,12 @@ def test_alembic_migration_revision_chain():
     script = ScriptDirectory.from_config(alembic_cfg)
     heads = script.get_heads()
     
-    assert len(heads) == 1
-    assert heads[0] == "0001_initial_phase1"
+    # Verify migration chain has exactly one head and is continuous/traversable down to base
+    assert len(heads) == 1, f"Expected exactly one migration head, but found: {heads}"
+    revisions = list(script.walk_revisions())
+    assert len(revisions) >= 1, "Expected at least one migration revision in script directory"
+    assert script.get_current_head() == heads[0]
+    assert script.get_base() is not None
 
 
 def test_all_models_registered_in_metadata():

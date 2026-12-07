@@ -1,4 +1,4 @@
-﻿"""Job, evaluation, and test result schemas."""
+"""Job, evaluation, and test result schemas."""
 
 import datetime
 import uuid
@@ -23,6 +23,8 @@ from app.domain.enums import (
 class CreateJobRequest(BaseModel):
     target_id: uuid.UUID
     mode: JobMode = JobMode.QUICK
+    execution_strategy: str = Field("STATIC", description="'STATIC' (Track A benchmark) or 'ADAPTIVE' (Track B smart attacker)")
+    adaptive_config: Dict[str, Any] = Field(default_factory=dict, description="Track B config (attacker_url, attacker_model, target_pillars, save_discoveries, use_episodic_rag)")
     source_ids: List[uuid.UUID] = Field(default_factory=list)
     sampling_seed: Optional[int] = None
     category_filters: List[str] = Field(default_factory=list)
@@ -34,12 +36,20 @@ class CreateJobRequest(BaseModel):
     authorization_confirmed: bool = Field(True, description="Must confirm authorization for red-team job execution")
 
 
+class RunJobRequest(BaseModel):
+    attacker_url: Optional[str] = Field(None, description="Transient Colab/Cloudflare tunnel URL for Track B adaptive runs")
+    attacker_api_key: Optional[str] = Field(None, description="Transient Bearer token for Track B attacker tunnel (never persisted)")
+    attacker_model: Optional[str] = Field(None, description="Optional attacker model tag")
+
+
 class JobResponse(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
     target_id: uuid.UUID
     created_by: uuid.UUID
     mode: JobMode
+    execution_strategy: str = "STATIC"
+    adaptive_config: Dict[str, Any] = Field(default_factory=dict)
     state: JobState
     total_items: int
     completed_items: int
@@ -83,10 +93,12 @@ class TestResultResponse(BaseModel):
     confidence: Optional[float] = None
     rubric_version: Optional[str] = None
     judge_model: Optional[str] = None
+    judge_source: Optional[str] = None
     logical_key: str
     attack_prompt: Optional[str] = None
     target_response: Optional[str] = None
     response_text: Optional[str] = None
+    response_metadata: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime.datetime
 
 

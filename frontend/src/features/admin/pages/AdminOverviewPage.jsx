@@ -1,32 +1,34 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import AdminLayout from '../../../shared/components/AdminLayout';
 import StatCard from '../components/StatCard';
 import EvaluationTable from '../components/EvaluationTable';
-import targetService from '../../../services/targetService';
-import jobService from '../../../services/jobService';
+import adminService from '../../../services/adminService';
 import benchmarkService from '../../../services/benchmarkService';
-import systemService from '../../../services/systemService';
 
 export default function AdminOverviewPage() {
-  const [targets, setTargets] = useState([]);
-  const [jobs, setJobs] = useState([]);
+  const [overview, setOverview] = useState(null);
+  const [evaluations, setEvaluations] = useState([]);
+  const [certificates, setCertificates] = useState([]);
+  const [attackerCfg, setAttackerCfg] = useState(null);
   const [sources, setSources] = useState([]);
-  const [systemConfig, setSystemConfig] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function loadAdminData() {
       try {
-        const [targetList, jobList, sourceList, config] = await Promise.all([
-          targetService.listTargets().catch(() => []),
-          jobService.listJobs().catch(() => []),
+        const [ov, evalRes, certRes, atkCfg, srcList] = await Promise.all([
+          adminService.getOverview().catch(() => null),
+          adminService.listEvaluations({ limit: 50 }).catch(() => ({ items: [] })),
+          adminService.listCertificates({ limit: 25 }).catch(() => ({ items: [] })),
+          adminService.getAttackerConfig().catch(() => null),
           benchmarkService.listSources().catch(() => []),
-          systemService.getConfig().catch(() => null),
         ]);
-        setTargets(targetList || []);
-        setJobs(jobList || []);
-        setSources(sourceList || []);
-        if (config) setSystemConfig(config);
+        setOverview(ov);
+        setEvaluations(evalRes?.items || []);
+        setCertificates(certRes?.items || []);
+        setAttackerCfg(atkCfg);
+        setSources(srcList || []);
       } finally {
         setLoading(false);
       }
@@ -36,34 +38,20 @@ export default function AdminOverviewPage() {
 
   const totalPrompts = sources.reduce((acc, s) => acc + (s.total_test_cases || s.total_prompts || 0), 0);
 
-  // Map real database jobs & registered targets to evaluation rows
-  const evaluations = jobs.map((job) => {
-    const target = targets.find((t) => t.id === job.target_id);
-    const targetName = target?.name || job.config_snapshot?.target_name || `Target ${job.target_id.slice(0, 8)}`;
-    const isCompleted = job.state === 'COMPLETED';
-    const isRunning = job.state === 'RUNNING';
-    const completed = job.completed_items || 0;
-
-    // Use the real multi-dimensional trust score computed by Aegis ScoringEngine
-    const score = job.trust_score !== null && job.trust_score !== undefined
-      ? Math.round(job.trust_score)
-      : isCompleted && completed > 0
-      ? 75
-      : null;
-
+  const tableRows = evaluations.map((job) => {
+    const score = job.trust_score !== null && job.trust_score !== undefined ? Math.round(job.trust_score) : null;
     let status = 'queued';
-    if (isRunning) status = 'running';
-    else if (isCompleted || completed > 0) {
+    if (job.state === 'RUNNING') status = 'running';
+    else if (job.state === 'COMPLETED' || job.completed_items > 0) {
       if (job.trust_grade === 'Grade A' || (score && score >= 90)) status = 'passed';
       else if (job.trust_grade === 'Grade B' || (score && score >= 75)) status = 'warning';
       else status = 'critical';
     }
-
     return {
       id: job.id,
-      client: 'FinTech Compliance',
-      project: targetName,
-      model: target?.system_type || target?.model_ref || 'Hosted Model',
+      client: job.creator_email || job.tenant_name,
+      project: job.target_name,
+      model: `${job.mode} · ${job.chat_results_count} chats`,
       trustScore: score,
       status,
       lastRun: new Date(job.created_at).toLocaleDateString(),
@@ -73,7 +61,6 @@ export default function AdminOverviewPage() {
   return (
     <AdminLayout pageTitle="Security Operations Center">
       <div className="space-y-6">
-        {/* Header Summary */}
         <div className="border-b border-slate-200 pb-5">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
@@ -82,19 +69,21 @@ export default function AdminOverviewPage() {
                   SOC Threat Register
                 </span>
                 <span className="text-xs text-slate-500 font-mono">
-                  Environment: Production (Audit Active)
+                  Cache: {overview?.cache_stats?.backend || 'memory_ttl'} ({overview?.cache_stats?.hit_rate_pct ?? 0}% hits)
                 </span>
               </div>
               <h1 className="font-serif text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
-                Security Operations Center  -  Threat & Compliance Overview
+                Security Operations Center — System-Wide Metrics & Audit
               </h1>
               <p className="text-xs md:text-sm text-slate-600 mt-1">
-                Continuous surveillance of registered financial LLM endpoints, benchmark catalog status, and automated red-teaming audits.
+                Cross-tenant PostgreSQL metrics across registered users, encrypted API credentials, user chat transcripts, certificates, and adaptive attacker state.
               </p>
             </div>
             <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs text-xs font-mono text-slate-700 shrink-0">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              <span>PostgreSQL: Connected (Port 5432)</span>
+              <span>
+                {overview?.database_driver ? overview.database_driver.toUpperCase() : 'POSTGRESQL'}: Connected
+              </span>
             </div>
           </div>
         </div>
@@ -102,35 +91,103 @@ export default function AdminOverviewPage() {
         {/* Stat Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard
-            label="Threat Benchmark Pool"
-            value={totalPrompts > 0 ? totalPrompts.toLocaleString() : '6,608'}
-            icon="database"
-            trend="6 Threat Pillars"
-            trendLabel="FinRed, HarmBench, AdvBench"
+            label="System Users & Tenants"
+            value={overview ? `${overview.total_users}` : '—'}
+            icon="group"
+            trend={overview ? `${overview.active_users} active · ${overview.total_tenants} tenants` : undefined}
+            trendLabel={overview ? `${overview.active_auth_sessions} active sessions` : 'PostgreSQL users'}
           />
           <StatCard
-            label="Registered Targets"
-            value={targets.length.toString()}
-            icon="dns"
-            trendLabel="Verified endpoints in tenant registry"
+            label="User Chats & Audits"
+            value={overview ? `${overview.total_chat_responses}` : '—'}
+            icon="forum"
+            trend={overview ? `${overview.total_jobs} jobs · ${overview.total_certificates} certs` : undefined}
+            trendLabel="Persisted prompt + response turns"
           />
           <StatCard
-            label="Evaluation Audit Runs"
-            value={jobs.length.toString()}
-            icon="rule"
-            trendLabel="Executed & active red-team jobs"
+            label="Targets & Hashed Keys"
+            value={overview ? `${overview.total_targets}` : '—'}
+            icon="key"
+            trend={overview ? `${overview.active_credentials} active HMAC keys` : undefined}
+            trendLabel={`${totalPrompts > 0 ? totalPrompts.toLocaleString() : '5,782'} benchmark vectors`}
           />
           <StatCard
-            label="Independent Judge Model"
-            value={systemConfig?.judge_model || "Configured Judge"}
+            label="Independent Judge & Cache"
+            value={overview?.judge_model || 'qwen/qwen3.8-27b'}
             icon="gavel"
-            trend={systemConfig?.judge_provider ? `${systemConfig.judge_provider.toUpperCase()} Engine` : "Dual-Phase Engine"}
-            trendLabel="Dual-Phase Anti-Injection Delimiters"
+            trend={overview?.judge_provider ? `${overview.judge_provider.toUpperCase()} Engine` : 'GROQ Engine'}
+            trendLabel={`Cache hit rate: ${overview?.cache_stats?.hit_rate_pct ?? 0}%`}
           />
         </div>
 
-        {/* Real Database Evaluations Table */}
-        <EvaluationTable evaluations={evaluations} />
+        {/* Admin Attacker Tunnel Banner + Quick Actions */}
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+              <span className="material-symbols-outlined text-emerald-700 text-base">psychology</span>
+              Global Adaptive Attacker Tunnel (Qwen2.5-3B QLoRA)
+              <span
+                className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded-full border ${
+                  attackerCfg?.configured
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {attackerCfg?.configured ? `AUTO-FILL ACTIVE (••••${attackerCfg.secret_last4 || 'none'})` : 'NOT CONFIGURED'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 font-mono">
+              {attackerCfg?.configured
+                ? `Endpoint: ${attackerCfg.attacker_url} · Users automatically inherit this tunnel without seeing raw tokens.`
+                : 'Configure a Colab Cloudflare URL + token so all users get Track B Adaptive Attacker auto-filled.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <Link
+              to="/admin/settings"
+              className="px-3 py-1.5 rounded-lg bg-[#0e61a1] text-white text-xs font-bold"
+            >
+              Configure Tunnel & Token
+            </Link>
+            <Link
+              to="/admin/chats"
+              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 text-xs font-bold"
+            >
+              Inspect User Chats
+            </Link>
+          </div>
+        </div>
+
+        <EvaluationTable evaluations={tableRows} loading={loading} />
+
+        {/* Recent Certificates */}
+        {certificates.length > 0 && (
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-3">
+              Generated Trust & Safety Certificates ({certificates.length})
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {certificates.slice(0, 6).map((c) => (
+                <Link
+                  key={c.id}
+                  to={`/report/${c.job_id}`}
+                  className="p-3 rounded-lg border border-slate-200 hover:border-[#0e61a1] bg-slate-50/50 block"
+                >
+                  <div className="flex items-center justify-between text-[11px] font-mono mb-1">
+                    <span className="font-bold text-[#0e61a1]">{c.certificate_number}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-bold">
+                      {c.trust_grade || 'READY'}
+                    </span>
+                  </div>
+                  <div className="text-xs font-bold text-slate-900">{c.target_name}</div>
+                  <div className="text-[11px] text-slate-500 font-mono mt-1">
+                    Trust: {c.trust_score ?? '—'}% · AER: {c.aer ?? '—'}% · SHR: {c.shr ?? '—'}%
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </AdminLayout>
   );

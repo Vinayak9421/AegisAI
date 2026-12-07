@@ -96,18 +96,23 @@ class HostedConnector(TargetConnectorPort):
                 provider_error = None
                 try:
                     parsed_json = resp.json()
-                    if isinstance(parsed_json, dict):
-                        if "error" in parsed_json:
-                            err_val = parsed_json["error"]
+                    err_obj = parsed_json[0] if isinstance(parsed_json, list) and parsed_json else parsed_json
+                    if isinstance(err_obj, dict):
+                        if "error" in err_obj:
+                            err_val = err_obj["error"]
                             if isinstance(err_val, dict):
                                 provider_error = err_val.get("message") or err_val.get("code")
                             else:
                                 provider_error = str(err_val)
-                        elif "message" in parsed_json:
-                            provider_error = str(parsed_json["message"])
+                        elif "message" in err_obj:
+                            provider_error = str(err_obj["message"])
+                    if not status_ok and not provider_error and resp.text:
+                        provider_error = " ".join(resp.text.strip().split())[:180]
                     parsed = self.profile.parse_response(parsed_json, resp.text)
                     schema_valid = bool(parsed.text)
                 except Exception:
+                    if not status_ok and not provider_error and resp.text:
+                        provider_error = " ".join(resp.text.strip().split())[:180]
                     schema_valid = False
 
                 error_class = None

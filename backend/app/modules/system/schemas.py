@@ -23,3 +23,4 @@ class SystemConfigResponse(BaseModel):
     environment: AppEnvironment
     version: str = "0.1.0"
     database_type: str
+    cache_backend: str = "memory_ttl"
